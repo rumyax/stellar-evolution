@@ -1,0 +1,36 @@
+{
+    "X": 0.70,
+    "Z": 0.02,
+    "eos": "saha",
+    "opacity": "tables",
+    "convection": "mlt",
+    "alpha": 2.0,
+    "overshoot": 0.2,
+    "wind": {
+        "reimers": 0.3,
+        "blocker": 0.1
+    },
+    "masses": {
+        "from": 0.3,
+        "to": 30,
+        "count": 41
+    },
+    "profiles": [0.3, 1, 3, 10, 30],
+    "cells": 800,
+    "tracks": {
+        "masses": [0.8, 0.9, 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 7, 10, 15],
+        "cells": 600,
+        "maxAge": 2e10,
+        "until": "agb",
+        "isochrones": [3e7, 1e8, 1e9, 4.57e9, 1e10],
+        "kippenhahn": [1, 2, 5, 10]
+    },
+    "sun": {
+        "age": 4.57e9,
+        "ZX": 0.0245,
+        "cells": 600,
+        "Y0": 0.27,
+        "alpha": 2.0,
+        "profiles": [0, 2e9, 4.57e9, 6e9, 8e9]
+    }
+}

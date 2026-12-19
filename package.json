@@ -1,0 +1,12 @@
+{
+    "type": "module",
+    "engines": {
+        "node": ">=22.2"
+    },
+    "scripts": {
+        "polytropes": "node ./src/polytropes.js",
+        "zams": "node ./src/zams.js",
+        "tracks": "node ./src/tracks.js",
+        "sun": "node ./src/sun.js"
+    }
+}
