@@ -133,7 +133,7 @@ export const remesh = (model, wanted) => {
     return { M, physics, dm: newDm, lnRho: newLnRho, lnT: newLnT, lnR: newLnR, L: newL, X: remap(X), C: remap(C), O: remap(O) };
 };
 
-// The mesh adjusted in place of being drawn anew, as MESA does: a cell whose weight (as in remesh) exceeds twice its share of
+// The mesh adjusted in place of being drawn anew, as MESA does: a cell whose weight (as in remesh, and by ln κ) exceeds twice its share of
 // `cells` is split in up to four of equal mass, and two neighbors that together weigh less than half a share merge, none of the
 // cells below the mass `from` (g); `changed` counts the splits and merges. Every
 // other cell keeps its values to the last bit, so the heat a shell gives off (ε_grav) sees no change of state where there was
@@ -144,6 +144,7 @@ export const refine = (model, cells, { merge = true, from = 0 } = {}) => {
     const R = Math.exp(lnR[N]), Ls = L[N], ph = physics.photosphere(M, R, Ls, X[N - 1]);
     const lnP = Float64Array.from(dm, (_, k) => Math.log(physics.pressure(Math.exp(lnRho[k]), Math.exp(lnT[k]), X[k], C[k], O[k])));
     const metals = Float64Array.from(C, (x, k) => x + O[k]);
+    const lnKappa = Float64Array.from(dm, (_, k) => Math.log(physics.opacity(Math.exp(lnRho[k]), Math.exp(lnT[k]), X[k], C[k], O[k])));
     const criteria = [lnP, lnT, lnRho, X, metals].map((v, i) => {
         const f = new Float64Array(N + 1);
         f[0] = v[0], f[N] = i < 3 ? Math.log([ph.P, ph.T, ph.rho][i]) : v[N - 1];
@@ -153,14 +154,15 @@ export const refine = (model, cells, { merge = true, from = 0 } = {}) => {
         }
         return f;
     });
-    criteria.push(Float64Array.from(lnR, x => Math.exp(x) / R), Float64Array.from(inside, x => x / M), Float64Array.from(L, x => x / Ls));
+    // and ln κ: the opacity peak of hydrogen ionization in a thin envelope needs its own cells
+    criteria.push(Float64Array.from(lnR, x => Math.exp(x) / R), Float64Array.from(inside, x => x / M), Float64Array.from(L, x => x / Ls),
+        Float64Array.from({ length: N + 1 }, (_, k) => k === 0 ? lnKappa[0] : k === N ? lnKappa[N - 1] : (dm[k] * lnKappa[k - 1] + dm[k - 1] * lnKappa[k]) / (dm[k - 1] + dm[k])));
     const totals = criteria.map(f => f.reduce((sum, x, k) => k ? sum + Math.abs(x - f[k - 1]) : 0, 0));
     for (const i of [4, 3]) if (totals[i] < 1e-4) criteria.splice(i, 1), totals.splice(i, 1);
     const weights = Float64Array.from(dm, (_, k) => criteria.reduce((sum, f, i) => sum + Math.abs(f[k + 1] - f[k]) / totals[i], 0));
     const share = weights.reduce((a, b) => a + b, 0) / cells, r3 = Float64Array.from(lnR, x => Math.exp(3 * x));
     const out = { dm: [], lnRho: [], lnT: [], X: [], C: [], O: [], r3: [0], L: [0] };
     let changed = 0;
-    const center = k => inside[k] + dm[k] / 2;
     for (let k = 0; k < N; k++) {
         const s = Math.log((inside[k] + dm[k] / 2) / (above[k + 1] + dm[k] / 2));
         const held = inside[k] < from;
@@ -171,17 +173,20 @@ export const refine = (model, cells, { merge = true, from = 0 } = {}) => {
             k++, changed++;
             continue;
         }
-        // split only cells wider than 4·10⁻⁵ in s, while the mesh stays under 1.5 times its share of cells: a jump in composition
-        // sits on a face, so splitting never moves it, and its neighbors would be split again every step
+        // split only cells wider than 4·10⁻⁵ in s, while the mesh stays under 4 times its share of cells (the thermal pulses leave
+        // steps of composition that keep cells, and the steep fall of the density above the shells at the tip of the asymptotic
+        // giant branch and the ionization zone of a thin envelope need more): a jump in composition sits on a face, so splitting
+        // never moves it, and its neighbors would be split again every step
         const wide = !(k > 0 && k < N - 1) || Math.log(inside[k + 1] / above[k + 1]) - Math.log(inside[k] / above[k]) > 4e-5;
-        const parts = !held && weights[k] > 2 * share && wide && out.dm.length + (N - k) < 1.5 * cells ? Math.min(4, Math.ceil(weights[k] / share)) : 1;
+        const parts = !held && weights[k] > 2 * share && wide && out.dm.length + (N - k) < 4 * cells ? Math.min(4, Math.ceil(weights[k] / share)) : 1;
         if (parts > 1) changed++;
         for (let j = 0; j < parts; j++) {
-            const f0 = j / parts, f1 = (j + 1) / parts, mid = inside[k] + dm[k] * (j + 0.5) / parts;
+            const f1 = (j + 1) / parts, f = (j + 0.5) / parts;
             let rho = lnRho[k], T = lnT[k];
-            if (parts > 1) { // linear in mass between the centers of the neighbors around the point
-                const lo = mid < center(k) ? Math.max(k - 1, 0) : k, hi = mid < center(k) ? k : Math.min(k + 1, N - 1);
-                const w = hi > lo ? (mid - center(lo)) / (center(hi) - center(lo)) : 0;
+            if (parts > 1) { // linear in mass between the centers of the neighbors around the point, by the masses of the cells (the
+                // masses from the center cannot tell apart the cells of 10⁻¹⁸ of the star at the surface of a white dwarf)
+                const below = f < 0.5, lo = below ? Math.max(k - 1, 0) : k, hi = below ? k : Math.min(k + 1, N - 1);
+                const w = hi > lo ? (below ? dm[lo] / 2 + f * dm[k] : (f - 0.5) * dm[k]) / ((dm[lo] + dm[hi]) / 2) : 0;
                 rho = lnRho[lo] + w * (lnRho[hi] - lnRho[lo]), T = lnT[lo] + w * (lnT[hi] - lnT[lo]);
             }
             out.dm.push(dm[k] / parts), out.lnRho.push(rho), out.lnT.push(T), out.X.push(X[k]), out.C.push(C[k]), out.O.push(O[k]);

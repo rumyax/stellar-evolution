@@ -7,6 +7,7 @@ import { chart, escape, format, logTicks, power } from './charts.js';
 const toutTeff = t => TeffSun * (t.L / t.R ** 2) ** 0.25;
 export const fixed = digits => v => (+v.toFixed(digits)).toString();
 export const mass = M => `${+M.toPrecision(3)} M☉`;
+export const timeText = s => s < 120 ? `${s.toFixed(0)} s` : s < 7200 ? `${(s / 60).toFixed(0)} min` : `${(s / 3600).toFixed(1)} h`;
 
 export const legend = items => `<div class="legend">${items.map(([kind, name]) =>
     `<span><i class="key ${kind}"></i>${escape(name)}</span>`).join('')}</div>`;
@@ -23,10 +24,10 @@ export const zoneText = s => {
     return parts.join(', ') || 'none';
 };
 
-export const physicsText = ({ eos, opacity, convection, alpha, overshoot = 0, neutrinos = true }) => [
+export const physicsText = ({ eos, opacity, convection, alpha, overshoot = 0, neutrinos = true, mltpp = true }) => [
     eos === 'saha' ? 'equation of state with the ionization of H and He (Saha), degenerate relativistic electrons, pressure ionization and the Coulomb energy of the ions' : 'fully ionized ideal gas plus radiation',
     opacity === 'tables' ? 'OPAL and Ferguson et al. (2005) opacity tables with electron conduction' : 'opacities by Kramers-like formulas',
-    convection === 'mlt' ? `mixing-length convection, α = ${+alpha.toPrecision(4)}` : 'adiabatic convection',
+    convection === 'mlt' ? `mixing-length convection, α = ${+alpha.toPrecision(4)}${mltpp ? ', its gradient held under the Eddington limit' : ''}` : 'adiabatic convection',
     ...overshoot > 0 ? [`convective cores overshooting by ${overshoot} H_P`] : [],
     `burning of hydrogen (the pp chain by its branches, CNO) and helium (3α, ¹²C + α)${neutrinos ? ', plasma neutrinos' : ''}`
 ].join('; ');

@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createPhysics } from './physics.js';
 import { report, zoneText } from './report.js';
+import { newRun } from './runs.js';
 import { describe, toutZAMS, zams } from './star.js';
 
 // Stage 1: a zero-age main sequence, stars of uniform composition in hydrostatic and thermal equilibrium, over a range of masses.
@@ -15,10 +16,7 @@ const grid = Array.from({ length: count }, (_, i) => +(from * (to / from) ** (i 
 const masses = [...new Set([...grid, ...profiles])].sort((x, y) => x - y);
 const start = masses.reduce((best, M) => Math.abs(Math.log(M)) < Math.abs(Math.log(best)) ? M : best);
 
-const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-');
-const dir = join(runsPath, stamp);
-mkdirSync(dir, { recursive: true });
-writeFileSync(join(dir, 'config.json'), JSON.stringify(config, null, 4));
+const dir = newRun(runsPath, '', config);
 
 const results = new Map(), shown = new Map(), started = performance.now();
 const run = (M, neighbor) => {

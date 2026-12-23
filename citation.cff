@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this software or its results, please cite it as below."
+type: software
+title: "Stellar Evolution: the life of a star from the main sequence to a white dwarf"
+authors:
+  - family-names: Rumyantsev
+    given-names: Denis
+license: MIT
+repository-code: "https://github.com/rumyax/stellar-evolution"
+abstract: >-
+  A 1D model of the evolution of stars by the method of Henyey, written in JavaScript without dependencies: from the zero-age
+  main sequence through the red giant branch, the helium flash, helium burning, the asymptotic giant branch with its thermal
+  pulses and winds, and the crossing of the nucleus of a planetary nebula to a cooling white dwarf, or to the ignition of carbon;
+  with a model calibrated to the Sun, its radial oscillations, and checks against observations and published models. Work in
+  progress; the results are not peer-reviewed.
+keywords:
+  - stellar evolution
+  - stellar structure
+  - solar model
+  - red giants
+  - asymptotic giant branch
+  - white dwarfs

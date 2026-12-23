@@ -1,0 +1,214 @@
+# Architecture
+
+Node 22+, ES modules, no dependencies. All physics in cgs inside; solar units and years at the edges (histories, reports).
+
+## Modules
+
+```
+scripts           polytropes.js   zams.js   tracks.js   sun.js                 checks.js (all below)   compare.js
+                        │            │         │  │       │
+                        │            │      pool.js ── worker.js ── evolution.js     (runs.js: the files of a run)
+                        │            │                                 │
+                        │            └──────────── star.js ◄───────────┤
+                        │                     (static models)          │
+                        │                        │      │              │
+                  polytrope.js            solver.js   mesh.js ◄────────┘
+                                                        │
+                        physics.js ── eos.js ── electrons.js
+                            └──────── opacity.js
+                        oscillations.js ── physics.js
+reports           report.js (zams, page, figure, legend)   tracks-report.js   sun-report.js   ← charts.js, runs.js
+```
+
+| File | Role | Exports used elsewhere |
+|---|---|---|
+| `constants.js` | G, c, σ, a, k, amu, Msun, Rsun, Lsun (IAU), TeffSun, year | |
+| `polytrope.js` | Lane–Emden by RK4 | `laneEmden`, `atMassFraction` |
+| `polytropes.js` | stage 0 checks (`npm run polytropes`) | `henyey`, `exact` |
+| `solver.js` | Newton on block-tridiagonal systems | `newton` |
+| `electrons.js` | Fermi–Dirac integrals, the electron table | `fermiDirac`, `electronGas`, `electronTable`, `electrons` |
+| `eos.js` | equations of state: ideal, Saha, with their derivatives | `idealGas`, `sahaGas`, `differences`, `invert` |
+| `opacity.js` | OPAL + Ferguson tables joined and interpolated | `opacityTables`, `tableOpacity` |
+| `physics.js` | the microphysics bundle of a composition | `createPhysics`, `burning`, `plasmaNeutrinos`, `conductiveOpacity`, `mixingLength`, `release*` |
+| `mesh.js` | Lagrangian mass mesh | `faceMasses`, `cellMasses`, `remesh`, `refine`, `shed` |
+| `star.js` | the static star: equations, solve, guesses, description | `solve`, `work`, `zams`, `guess`, `rescale`, `describe`, `toutZAMS` |
+| `evolution.js` | the time steps of a life | `evolve`, `zamsStar`, `phaseOf`, `wind` |
+| `oscillations.js` | radial oscillations of a model or a saved profile | `radialModes`, `frequency`, `period` |
+| `runs.js` | the files of a run: written by a star as it goes, read back to go on or to draw a report | `newRun`, `oldRun`, `keeper`, `readHistory`, `readTracks`, `readSun` |
+| `pool.js`, `worker.js` | runs `evolve` for many masses on worker threads | `runAll` |
+| `zams.js`, `tracks.js`, `sun.js` | the runs (`npm run zams/tracks/sun`) | |
+| `compare.js` | runs side by side (`npm run compare`) | |
+| `picture.js` | the pictures of the readme from a run: the HR diagram of its tracks in the colors of the stars, the life of the Sun (`npm run picture`) | |
+| `checks.js` | the checks (`npm run checks`), groups of them on worker threads; the hard moments start from `data/benches/` | |
+| `charts.js` | SVG charts with hover data | `chart`, `logTicks`, `format`, `power`, `escape` |
+| `report.js` | the page shell (CSS tokens, light/dark, hover script), the ZAMS report | `page`, `figure`, `legend`, `physicsText`, `thin`, `mass` |
+| `tracks-report.js`, `sun-report.js` | the reports of tracks and of the Sun, drawn from the files of a run at any time | `writeReport`, `tracksReport`, `sunReport`, `hurleyMS`, `cummings`, `renedo`, `millerBertolami`, `isochrone`, `ageText`, `lifetime`, `remnant`, `coolingStart`, `leaving`, `dwarf` |
+
+## Data
+
+**A model** (plain object, arrays are `Float64Array`):
+
+```
+{ M,                 total mass, g
+  physics,           from createPhysics
+  dm[N],             cell masses, g (cell 0 at the center)
+  lnRho[N], lnT[N],  of the cells
+  lnR[N+1], L[N+1],  of the faces; face k is the inner face of cell k; lnR[0] = −∞, L[0] = 0, face N is the photosphere
+  X[N], C[N], O[N] } hydrogen, carbon, oxygen by mass; helium is 1 − X − Z − C − O, Z (metals) fixed in physics.settings
+```
+
+Near the surface cells hold ~10⁻¹² of the mass, so `faceMasses` sums masses from both ends (`inside` from the center, `above`
+from the surface) and positions are told by s = ln(m_inside / m_above).
+
+**`describe(model)`** returns `{ summary, cell, face }`:
+- `summary`: M, R, L (solar), Teff, logg, Tc, rhoc, Pc, betac, Xc, Xs, Yc, Cc, Oc, etac (η at the center), the shares of L from
+  `pp` and `cno`, `zones` (convective, each `{ q: [from, to], r: [from, to] }`), `Lhelium`, `Lneutrino` (L☉), `Tmax`, `qTmax`,
+  `heliumCore` (m/M where X > 0.01 starts), `carbonCore` (where Y > 0.01 starts), `shell` (m/M where 5% and 95% of the hydrogen
+  burns), `burning` (m/M and r/R of 50% and 90% of L), `quarterRadius`, `halfRadius`, `cells`
+- `cell[k]`: q, r (r/R), X, Y, C, O, rho, T, P, beta, mu, eta, ne, theta, ionized, gradAd, kappa, pp, ppRelease, cno, alpha,
+  carbon, neutrino (erg g⁻¹ s⁻¹)
+- `face[k]` (faces 1..N): q, r, L (L/L_surface), gradRad, gradAd, grad, hp (pressure scale height in R)
+
+**A history record** (one per model of a track): age, dt (years), iterations, phase, M (Msun), envelope (Msun above the hydrogen
+shell), wind (Msun/yr), L, R, Teff, logg, Tc, rhoc, etac, Tmax, qTmax, Xc, Yc, Cc, Oc, Xs, nuclear, cno, Lhelium, Lneutrino,
+heliumCore, carbonCore (m/M), zones (q pairs), burning ([q50, q90]), burntCore. Phases: main sequence, subgiant, red giant,
+helium flash, helium burning, asymptotic giant (while the envelope holds more than 1% of the core), post-AGB (a thinner
+envelope: the crossing to the hot side, the nucleus of a planetary nebula, a late helium flash and the loop it makes), white
+dwarf (compact, log g > 6.5, with hydrogen and helium burning below half of L; a cool white dwarf still burns hydrogen at the
+base of its envelope for ~10% of L). `evolution.phaseOf` gives the phase of a record.
+
+**A profile** (`profile-*.json`, `end-*.json`): a `describe` output plus `age` (years) and `last` for the final model. It does
+not keep the raw model arrays.
+
+**A state** of `evolve`, kept every 200 steps after the mesh has followed the star: `{ steps, failures, continued, age, dt
+(years), clock (age and dt in seconds, as they run), L0, ignited, race (of halving and continuation), trend (how each shell
+changed over the last step, from which Newton starts the next), model }`, all in plain arrays and numbers, so that it goes through
+JSON without losing a digit. `evolve(..., { start: state })` goes on from its model; with the records up to it as `start.history`
+it is the same run, digit for digit. The last state of a run is `state-<M>.json`, the one 200–400 steps before the end
+`restart-<M>.json` (`state.json`, `restart.json` for the Sun).
+
+## The static star (`star.js`)
+
+Unknowns of block k: ln ρ and ln T of cell k, ln r and L of face k + 1 (L scaled by the surface L of the start). For tests,
+`unknown: 'auto'` makes ln P the unknown of the cells where radiation gives more than half of the pressure at the start of a
+solve (β < 0.5), and `'pressure'` of all cells, with ρ from P and T by secant steps from the cell's last ρ. Equations of
+block k:
+
+```
+mass       3 ln r(k+1) = ln( r³(k) + 3 dm(k) / 4πρ(k) )
+energy     L(k+1) − L(k) = dm(k) (ε(k) + ε_grav(k))
+pressure   ln P(k) = ln( P(k+1) + G m(k+1) dm̄ / 4π r⁴(k+1) )             dm̄ the mass between the cell centers
+transport  ln T(k) − ln T(k+1) = ∇ (ln P(k) − ln P(k+1))                  ∇ = ∇rad, or MLT where ∇rad > ∇ad
+```
+
+The last block closes on the photosphere of a grey atmosphere: τ = 2/3, T = Teff, P = (2/3)(g/κ + σTeff⁴/c).
+ε = ε_pp + ε_CNO + ε_3α + ε_¹²C(α,γ) − ε_ν. ε_grav, in a time step, by the first law:
+ε_grav = −(u − u₀ + ∫P d(1/ρ)) / dt, u₀, P₀, ρ₀ of the same shell at the start of the step at its new composition, the work
+(`work`) along a power law from P₀, ρ₀ to P, ρ (`heat: 'entropy'` selects −cP T (d ln T − ∇ad d ln P)/dt instead, for tests).
+
+`solve(model, { previous, dt, unknown, ...newton options })` changes the model in place (the model keeps ln ρ whatever the
+unknowns). A cell's state (EOS, κ, burning) is computed again only when its ln ρ (ln P) or ln T changed: of the 12 perturbed
+residual calls of the Jacobian, those of ln r and L reuse all cells. Newton's scale: 1 for the logs, `1e4 · max(|L|, 0.1
+L_surface)` for L (L converges to 10⁻⁴); damping caps the largest log correction at `maxStep` (0.5); L is not damped.
+
+`guess(M)` builds the first star: the n = 3 polytrope of Tout's radius under an atmosphere at Tout's luminosity, on 3000 cells,
+then remeshed. `rescale(model, M)` moves a model to another mass by homology. `zams(M, physics, { cells, from, passes })` solves
+from either, then remeshes and solves again `passes` times. `evolution.zamsStar` reaches a mass from 1 Msun in steps of up to 25%
+in mass, halving a step that fails.
+
+## The mesh (`mesh.js`)
+
+- `remesh(model, cells)`: a new mesh whose cells share equally the variation of ln P, ln T, ln ρ, X and C+O (once they vary),
+  r/R, m/M and L/L_surface, each counted over the star as one; an old cell's weight is capped at 4 new cells; the composition is
+  remapped by mass. Used to build ZAMS stars and in tests (`mesh: 'global'`)
+- `refine(model, cells, { merge, from })`: the evolution's mesh. The weights are those of `remesh` plus ln κ (the opacity peaks
+  of an envelope, the iron bump and hydrogen ionization, need their own cells). A cell whose weight exceeds two shares is split
+  in up to four (ln ρ, ln T linear between the centers of the neighbors, by the masses of the cells around, so that cells of
+  10⁻¹² of the mass near the surface interpolate as well as the core; the composition of the parent), neighbors weighing less
+  than half a share together merge (ρ from the volume, T and composition by mass); cells below the mass `from` are left alone;
+  the mesh stays under 4 times `cells` (the steps of composition left by thermal pulses each hold cells). Every untouched cell
+  keeps its values to the last bit, so ε_grav sees no change of state where there was none
+- `shed(model, dM, m0)`: takes the mass dM off every cell above the mass m0 in proportion, keeping its state and composition
+
+## A time step (`evolution.evolve`)
+
+```
+stop?      maxAge; until 'hydrogen' (Xc < 1e-4); 'helium' (the flash: L_He > 100 L☉ with η_c > 3, or Yc < 1e-4);
+           'agb' (no H and He in the center, η_c > 3, envelope < 0.1 core: 'AGB tip'; or Tc > 600 MK: 'carbon');
+           'dwarf' (phase white dwarf and L < dwarfL, 10⁻³ L☉ by default: 'white dwarf'; or 'carbon')
+wind       Ṁ (`evolution.wind`: Reimers; Blöcker on the AGB with a degenerate core while its pulsation period, by Ostlie & Cox,
+           exceeds 100 days, fading to 50; past the AGB above 8000–12 000 K the wind of a planetary nebula nucleus, Miller
+           Bertolami's after Pauldrach), shed from above the envelope base (X ≥ 0.9 Xs), ≤ half of it
+burn       start-of-step rates: X exactly (dX/dt = −aX² − bX), then Y, C, O by backward Euler; convective zones mixed (with
+           overshoot of a core, and the surface skin with the envelope); a zone whose base is hotter than 10⁸ K is mixed in two
+           parts, below and above the edge of the hydrogen-free core (X < 10⁻⁴), so a late helium flash takes in no hydrogen
+start      each shell extrapolated as it changed over the last step (if the mesh did not change)
+solve      the structure, ε_grav from the start state at the new composition
+Heun       burn again from the start at the mean of the rates of both ends, mix, solve again (second order in dt)
+fail?      on a Newton failure, back to the start, dt / 2; 'failed' below 10⁻⁶ yr. From the tip of the AGB on, whichever of two ways
+           leads the race (the farther for 1000 Newton iterations): halving, or continuation in dt, the same step solved for
+           dt/64 from its start, then for dt stretched back (×2…4, ×√ after a failure), each from the last solution, the end
+           dropped if the surface L or R moved by more than a factor 1.65
+dt next    the largest of the changes against their allowances, ×(0.3…1.25), ×0.8 if Newton took more than 15 iterations:
+           Xc 0.01, Yc 0.01, helium core min(coreStep, shellStep × shell width), C/O core coreStep (both in units of the mass),
+           envelope 5% (when there is a wind), Tc 1%, ρc 3%, Tmax 1%, L_He + 10⁻³ L 10% (inside); L 2%, R 2%, Teff 1% (the
+           surface; all in ln). Past the AGB (envelope < 0.01 core) the surface cannot hold dt below 0.1 G M M_env / R L
+record     history line; profiles at the requested ages (onProfile); onStep(record, steps, model, { model, age, dt, L0, ignited })
+mesh       refine, holding the helium core (from = helium core mass) while 'helium flash', or L_He > L, or L_He > 0.01 L
+           changing by more than 2% a step; a refined mesh with any value not finite is dropped (the old one goes on)
+keep       every 200 steps (`keepEvery`) the state, the last two in memory; onKeep(state, history), which the worker writes to disk
+```
+
+Options of `evolve` for tests: `mesh` ('local', 'global', 'split'), `remeshEvery`, `heun`, `heat`, `newton` (passed to
+`star.solve` and `solver.newton`, e.g. `{ maxStep }`, `{ unknown: 'auto' }`), `continuation` ('always', or false for never; by
+default it races with halving), `surfaceFloor` (0.1, in units of G M M_env / R L), `maxIterations` (15: the Newton iterations
+above which the next dt shrinks by 0.8), `start` (a state, or a model alone as `{ model, age, dt, L0, ignited }`), `onIteration`,
+`onFail`; `dwarfL` sets where 'dwarf' stops; `maxHours` ends a star after that much time on the clock. The result: `{ M, history,
+profiles, reason, steps, failures, continued, settings, restart, state }` (`continued` counts the steps reached by continuation).
+
+## The microphysics (`physics.js` and below)
+
+`createPhysics({ X, Z, eos, opacity, convection, alpha, neutrinos, overshoot, mltpp })` returns `{ settings, state, pressure,
+thermo, opacity, burning, density, temperature, gradient, photosphere }`, each taking the local composition last (X, C, O):
+
+- `state(ρ, T, X, C, O)`: P, u, β, μ, ionized, ne, η, θ, and the derivatives χρ, χT, cV by formulas, Γ1, ∇ad, cP, δ from them;
+  `differences` takes the same three by central differences of P and u, for the checks
+- `sahaGas`: Saha balance of H and He in logs with logistic shares, occupation probabilities, electrons from the table
+  (bicubic over log ne 8–34, log T 3–10), C, O and metals fully ionized, the Chabrier–Potekhin Coulomb correction, radiation;
+  `invert` (Illinois regula falsi) finds ρ or T at a given P
+- `opacity(ρ, T, X, C, O, state)`: tables at Z + C + O (interpolated in Z up to 0.1), bicubic in log T and log R, linear in X;
+  conduction (Yakovlev & Urpin) added in parallel when the state is given
+- `burning(ρ, T, X, C, O, state)`: pp (branches by ³He equilibrium, `ppRelease` the energy per gram of hydrogen), CNO, 3α,
+  ¹²C(α,γ) (Caughlan & Fowler × 1.7), screening min(weak, ion sphere), plasma neutrinos (Itoh et al.)
+- `gradient(∇rad, ∇ad, state)`: mixing length theory (Böhm-Vitense in Kippenhahn's form), α H_P; with `mltpp` (the default)
+  a convective ∇ is held softly below ∇_E = 1/4(1 − β), where radiation alone would carry the Eddington luminosity and the gas
+  pressure would rise outward: ∇ = ∇ad + x / (1 + (x/w)⁴)^¼, x = ∇ − ∇ad, w = ∇_E − ∇ad (at least 10⁻³). In the spirit of
+  MESA's MLT++ (Paxton et al. 2013): convection carries what radiation cannot in the envelopes of luminous giants
+
+## Runs
+
+Every star writes its own files from its worker thread as it goes (`runs.js`), the name being `-<M>` for a track and empty for the
+Sun: `history<name>.jsonl` (a record a line) and `state<name>.json` every 200 steps, `profile<name>-<age in Gyr>.json` at the ages
+asked for, and at its end `end<name>.json` (`profile-end.json` for the Sun), `restart<name>.json` and `track<name>.json` (`{ M,
+reason, error, steps, failures, continued, seconds }`). So the main thread holds no histories until it draws the report, a run can
+be stopped at any time, and `--resume` finds everything it needs; `run.pid`, there while the run goes, keeps a second process off
+it. `sun.js` adds `sun.json`, the calibration (`{ Y0, alpha, physics, iterations, seconds }`), and `writeReport` of either report
+`report.html` (and `isochrones.json` for tracks). `readTracks` and `readSun` put a run together from these files, a star still
+under way up to its last state; they also read the runs of earlier versions, which kept all histories in one `tracks.json` or in
+`sun.json`.
+
+## Reports
+
+`chart({ width, height, x, y, series, bands, labels, hover, label, left })` draws one SVG: axes `{ min, max, log, reverse,
+ticks, format, label }`; a series `{ name, slot, points, dots, dotsOnly }` with slot 1–5 (categorical), `o1`–`o5` (ordinal) or
+`ref` (gray); bands `{ x0, x1, y0, y1, kind }`; hover `{ columns }` (crosshair) or `{ points }` (nearest), each with rows
+`[slot, value, name]`. `page(title, body)` wraps the page with its CSS tokens (light and dark) and the hover script; `figure`
+and `legend` make the cards. Palettes follow validated categorical and ordinal ramps.
+
+## Conventions
+
+- comments say what and why in full sentences, in the style of the readme; units in names or comments (`Msun`, `L☉`, cgs)
+- q = m/M; masses of cores in m/M in `describe`, in Msun (× `M`) in the history and reports
+- a new end of a track: a stop line at the top of the `evolve` loop, its name in `ends` of `tracks-report.js` and in the readme
+- a new history field: `record` in `evolution.js`, then the reports and the readme's outputs
+- new physics goes into `physics.js` behind a setting of `createPhysics`, so the old choice stays selectable from `config.json`

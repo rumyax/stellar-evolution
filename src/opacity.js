@@ -40,6 +40,10 @@ const readFerguson = () => readdirSync(join(dir, 'ferguson-gn93')).filter(f => /
     return table;
 });
 
+// both sets as published, read once
+let published = null;
+const read = () => published ??= { opal: readOpal(), ferguson: readFerguson() };
+
 // a cubic through four points at uneven x (Lagrange), for resampling the tables onto the even grid
 const cubic = (xs, ys, x) => {
     let sum = 0;
@@ -51,9 +55,9 @@ const cubic = (xs, ys, x) => {
     return sum;
 };
 
-// column c of a table at log T, from the four nearest rows with values (two only at the ends), NaN outside
-const column = (table, c, logT) => {
-    const points = table.logT.map((t, i) => [t, table.values[i][c]]).filter(([, v]) => Number.isFinite(v));
+// a column of a table, its rows with values as points [log T, log κ], at log T: from the four nearest (two only at the ends), NaN
+// outside
+const column = (points, logT) => {
     if (!points.length || logT < points[0][0] - 1e-9 || logT > points.at(-1)[0] + 1e-9) return NaN;
     let i = points.findIndex(([t]) => t >= logT - 1e-9);
     if (Math.abs(points[i][0] - logT) < 1e-9) return points[i][1];
@@ -62,16 +66,19 @@ const column = (table, c, logT) => {
 };
 
 // the rows of a table resampled on the even grid; missing values at high log R continued linearly from the last two
-const resample = table => Array.from({ length: rows }, (_, r) => {
-    const row = logRs.map((_, c) => column(table, c, logT0 + r * step));
-    for (let c = 2; c < row.length; c++) if (!Number.isFinite(row[c]) && Number.isFinite(row[c - 1])) row[c] = 2 * row[c - 1] - row[c - 2];
-    return row;
-});
+const resample = table => {
+    const columns = logRs.map((_, c) => table.logT.map((t, i) => [t, table.values[i][c]]).filter(([, v]) => Number.isFinite(v)));
+    return Array.from({ length: rows }, (_, r) => {
+        const row = columns.map(points => column(points, logT0 + r * step));
+        for (let c = 2; c < row.length; c++) if (!Number.isFinite(row[c]) && Number.isFinite(row[c - 1])) row[c] = 2 * row[c - 1] - row[c - 2];
+        return row;
+    });
+};
 
 // the joined tables for the metal fraction Z, interpolated linearly between the two nearest Z of OPAL: one per X that both sets
 // have at those Z
 export const opacityTables = Z => {
-    const opal = readOpal(), ferguson = readFerguson(), same = (a, b) => Math.abs(a - b) < 1e-6;
+    const { opal, ferguson } = read(), same = (a, b) => Math.abs(a - b) < 1e-6;
     const Zs = [...new Set(opal.map(t => t.Z))].sort((a, b) => a - b), hi = Zs.findIndex(z => z >= Z - 1e-9);
     if (Z < 0 || hi < 0) throw new Error(`Z = ${Z} beyond the opacity tables (0..${Zs.at(-1)})`);
     const bracket = same(Zs[hi], Z) ? [Zs[hi]] : [Zs[hi - 1], Zs[hi]];
@@ -90,7 +97,7 @@ export const opacityTables = Z => {
             return row.map((v, c) => w === 0 ? low[r][c] : w === 1 ? v : (1 - w) * low[r][c] + w * v);
         });
     });
-    return { Z, Xs, grids, logT0, step, rows };
+    return { Z, Xs, grids: grids.map(grid => Float64Array.from(grid.flat())), logT0, step, rows };
 };
 
 // Catmull–Rom cubic between p1 and p2 at t ∈ [0, 1]: C¹ across the grid lines
@@ -101,13 +108,11 @@ export const tableOpacity = ({ Xs, grids, logT0, step, rows }) => (rho, T, X) =>
     const logT = Math.min(8.7, Math.max(logT0, Math.log10(T))), logR = Math.min(1, Math.max(-8, Math.log10(rho) - 3 * (logT - 6)));
     const ft = (logT - logT0) / step, fr = (logR + 8) / 0.5;
     const it = Math.min(rows - 2, Math.floor(ft)), ir = Math.min(17, Math.floor(fr)), t = ft - it, s = fr - ir;
-    const at = (grid, i, j) => grid[Math.min(rows - 1, Math.max(0, i))][Math.min(18, Math.max(0, j))];
-    const value = grid => {
-        const across = [-1, 0, 1, 2].map(di => spline(at(grid, it + di, ir - 1), at(grid, it + di, ir), at(grid, it + di, ir + 1), at(grid, it + di, ir + 2), s));
-        return spline(across[0], across[1], across[2], across[3], t);
-    };
-    let hi = Xs.findIndex(x => x >= X);
-    hi = hi < 0 ? Xs.length - 1 : Math.max(1, hi);
+    const j0 = Math.max(0, ir - 1), j3 = Math.min(18, ir + 2);
+    const across = (grid, i) => { const r = 19 * Math.min(rows - 1, Math.max(0, i)); return spline(grid[r + j0], grid[r + ir], grid[r + ir + 1], grid[r + j3], s); };
+    const value = grid => spline(across(grid, it - 1), across(grid, it), across(grid, it + 1), across(grid, it + 2), t);
+    let hi = 1;
+    while (hi < Xs.length - 1 && Xs[hi] < X) hi++;
     const w = Math.min(1, Math.max(0, (X - Xs[hi - 1]) / (Xs[hi] - Xs[hi - 1])));
     return 10 ** (w === 1 ? value(grids[hi]) : w === 0 ? value(grids[hi - 1]) : (1 - w) * value(grids[hi - 1]) + w * value(grids[hi]));
 };

@@ -104,19 +104,32 @@ export const electronTable = () => {
     return table;
 };
 
-// Catmull–Rom cubic between p1 and p2 at t ∈ [0, 1]
+// Catmull–Rom cubic between p1 and p2 at t ∈ [0, 1], and its slope
 const spline = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+const slope = (p0, p1, p2, p3, t) => 0.5 * (p2 - p0 + t * (2 * (2 * p0 - 5 * p1 + 4 * p2 - p3) + 3 * t * (3 * (p1 - p2) + p3 - p0)));
 
-// P, U (erg/cm³), η and θ of electrons of density n (cm⁻³) at T; below the table they are classical
+// P, U (erg/cm³), η and θ of electrons of density n (cm⁻³) at T, and the derivatives of ln P, ln U and θ by ln n (…N) and ln T (…T);
+// below the table they are classical
+const rowsAt = new Float64Array(16), rowsSlope = new Float64Array(16); // the four rows around T, interpolated in log n, by number and row
+const perLog = 1 / (step * Math.LN10); // steps of the table per unit of the natural log
 export const electrons = (n, T) => {
     const data = electronTable(), logN = Math.log10(n), logT = Math.min(logT1, Math.max(logT0, Math.log10(T))), nkT = n * k * T;
-    if (logN < logN0) return { P: nkT, U: 1.5 * nkT, eta: Math.log(n / (2 * 2.414672e15 * T ** 1.5)), theta: 1 };
+    if (logN < logN0) return { P: nkT, U: 1.5 * nkT, eta: Math.log(n / (2 * 2.414672e15 * T ** 1.5)), theta: 1, PN: 1, PT: 1, UN: 1, UT: 1, thetaN: 0, thetaT: 0 };
     const fx = (Math.min(logN, logN1) - logN0) / step, fy = (logT - logT0) / step;
     const ix = Math.min(columns - 2, Math.floor(fx)), iy = Math.min(rows - 2, Math.floor(fy)), tx = fx - ix, ty = fy - iy;
-    const value = q => {
-        const at = (r, j) => data[4 * (Math.min(rows - 1, Math.max(0, r)) * columns + Math.min(columns - 1, Math.max(0, j))) + q];
-        const across = [-1, 0, 1, 2].map(dr => spline(at(iy + dr, ix - 1), at(iy + dr, ix), at(iy + dr, ix + 1), at(iy + dr, ix + 2), tx));
-        return spline(across[0], across[1], across[2], across[3], ty);
+    const j0 = Math.max(0, ix - 1), j3 = Math.min(columns - 1, ix + 2);
+    for (let r = 0; r < 4; r++) {
+        const row = Math.min(rows - 1, Math.max(0, iy - 1 + r)) * columns, p0 = 4 * (row + j0), p1 = 4 * (row + ix), p3 = 4 * (row + j3);
+        for (let q = 0; q < 4; q++) {
+            const v0 = data[p0 + q], v1 = data[p1 + q], v2 = data[p1 + 4 + q], v3 = data[p3 + q];
+            rowsAt[4 * q + r] = spline(v0, v1, v2, v3, tx), rowsSlope[4 * q + r] = slope(v0, v1, v2, v3, tx);
+        }
+    }
+    const down = (f, at, q) => f(at[4 * q], at[4 * q + 1], at[4 * q + 2], at[4 * q + 3], ty);
+    const byN = logN < logN1 ? perLog : 0, byT = logT > logT0 && logT < logT1 ? perLog : 0; // beyond its ends the table is held
+    return {
+        P: nkT * Math.exp(down(spline, rowsAt, 0)), U: nkT * Math.exp(down(spline, rowsAt, 1)), eta: down(spline, rowsAt, 2), theta: down(spline, rowsAt, 3),
+        PN: 1 + byN * down(spline, rowsSlope, 0), PT: 1 + byT * down(slope, rowsAt, 0), UN: 1 + byN * down(spline, rowsSlope, 1), UT: 1 + byT * down(slope, rowsAt, 1),
+        thetaN: byN * down(spline, rowsSlope, 3), thetaT: byT * down(slope, rowsAt, 3)
     };
-    return { P: nkT * Math.exp(value(0)), U: nkT * Math.exp(value(1)), eta: value(2), theta: value(3) };
 };

@@ -1,12 +1,19 @@
 {
+    "name": "stellar-evolution",
+    "description": "The life of a star from the main sequence to a white dwarf or to the ignition of carbon, in 1D models",
+    "license": "MIT",
+    "private": true,
     "type": "module",
     "engines": {
         "node": ">=22.2"
     },
     "scripts": {
+        "checks": "node ./src/checks.js",
         "polytropes": "node ./src/polytropes.js",
         "zams": "node ./src/zams.js",
         "tracks": "node ./src/tracks.js",
-        "sun": "node ./src/sun.js"
+        "sun": "node ./src/sun.js",
+        "compare": "node ./src/compare.js",
+        "picture": "node ./src/picture.js"
     }
 }

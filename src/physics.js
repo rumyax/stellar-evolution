@@ -109,6 +109,18 @@ export const mixingLength = (gradRad, gradAd, U) => {
     return gradAd + z * z + 2 * U * z;
 };
 
+// MLT++ in the spirit of Paxton et al. (2013, §7.2): in a thin envelope (a giant leaving the asymptotic giant branch, a blue loop,
+// a supergiant) the opacity peak of hydrogen ionization would make the radiation in a convective layer carry more than the
+// Eddington luminosity of the local opacity, while the mixing length theory leaves convection there too slow to take the rest:
+// the gradient steepens until the density rises outward, and no static model holds. Convection is taken to carry the excess,
+// as turbulence would: the gradient is held softly below ∇E = ∇rad L_Edd / L = 1 / 4(1 − β), at which the radiation carries
+// the Eddington luminosity (with ∇rad = 3κLP / 16πacGmT⁴, L / L_Edd = κL / 4πcGm = 4(1 − β)∇rad). Where the gas pressure rules
+// (the Sun: ∇E ~ 2500) it changes nothing.
+const eddington = (grad, gradAd, beta) => {
+    const excess = grad - gradAd, room = Math.max(1 / (4 * (1 - beta)) - gradAd, 1e-3);
+    return gradAd + excess / Math.sqrt(Math.sqrt(1 + (excess / room) ** 4));
+};
+
 // Energy released per gram of fuel, the neutrinos taken away: hydrogen burned to helium, of the 26.73 MeV per ⁴He 26.20 in pp I,
 // 25.67 in pp II, 19.20 in pp III (burning gives the share of each, ppRelease) and 25.02 in the CNO cycle; helium burned to
 // carbon, 7.275 MeV per ¹²C; per gram of oxygen made from carbon and helium, 7.162 MeV per ¹⁶O
@@ -119,24 +131,27 @@ export const releaseAlpha = 7.275 * MeV / (12 * amu), releaseCarbon = 7.162 * Me
 // The microphysics of a star of metal fraction Z and initial hydrogen fraction X, by the choices
 //   eos: 'saha' (ionization of H and He, degenerate electrons, pressure ionization, Coulomb energy of the ions) or 'ideal' (fully ionized gas)
 //   opacity: 'tables' (OPAL and Ferguson et al., electron conduction added) or 'kramers' (formulas)
-//   convection: 'mlt' (mixing length theory with ℓ = alpha·H_P) or 'adiabatic' (∇ = ∇ad where convective)
+//   convection: 'mlt' (mixing length theory with ℓ = alpha·H_P) or 'adiabatic' (∇ = ∇ad where convective); mltpp: convection
+//   carries what radiation cannot under the Eddington limit (see eddington)
 //   neutrinos: whether plasma neutrinos cool the gas
 //   overshoot: how far convective cores mix beyond their edge, in pressure scale heights (see evolution.mix)
 // Its functions take the local composition last: the mass fractions of hydrogen X, and of carbon C and oxygen O made by burning
 // helium (0 by default); helium is the rest. The radiative opacity counts that carbon and oxygen as metals, up to Z = 0.1.
-export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 2, neutrinos = true, overshoot = 0 } = {}) => {
+export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 2, mltpp = true, neutrinos = true, overshoot = 0 } = {}) => {
     const gas = eos === 'saha' ? sahaGas(Z) : idealGas(Z);
     const Zs = [Z, ...[0.03, 0.04, 0.06, 0.08, 0.1].filter(z => z > Z + 1e-6)];
     const tables = opacity === 'tables' ? Zs.map(z => tableOpacity(opacityTables(z))) : null;
     const radiative = (rho, T, X, Zeff) => {
         if (!tables) return kramersOpacity(rho, T, X, Zeff);
-        const z = Math.min(Zs.at(-1), Zeff), i = Math.max(0, Zs.findIndex((v, j) => j === Zs.length - 1 || Zs[j + 1] >= z) );
-        if (i >= Zs.length - 1 || z <= Zs[0]) return tables[Math.min(i, Zs.length - 1)](rho, T, X);
+        const z = Math.min(Zs.at(-1), Zeff);
+        let i = 0;
+        while (i < Zs.length - 1 && Zs[i + 1] < z) i++;
+        if (i === Zs.length - 1 || z <= Zs[0]) return tables[i](rho, T, X);
         const w = (z - Zs[i]) / (Zs[i + 1] - Zs[i]);
         return Math.exp((1 - w) * Math.log(tables[i](rho, T, X)) + w * Math.log(tables[i + 1](rho, T, X)));
     };
     const physics = {
-        settings: { X, Z, eos, opacity, convection, alpha, neutrinos, overshoot },
+        settings: { X, Z, eos, opacity, convection, alpha, mltpp, neutrinos, overshoot },
         state: (rho, T, X, C = 0, O = 0) => gas.state(rho, T, X, C, O), pressure: (rho, T, X, C = 0, O = 0) => gas.pressure(rho, T, X, C, O),
         thermo: (rho, T, X, C = 0, O = 0) => gas.thermo(rho, T, X, C, O), // P and u, no derivatives
         // radiative opacity, and with the state of the gas given, conduction added as a parallel path for the heat
@@ -149,11 +164,12 @@ export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tabl
         density: (P, T, X, C = 0, O = 0, guess = null) => Math.exp(invert(x => Math.log(gas.pressure(Math.exp(x), T, X, C, O)), Math.log(P),
             guess ?? Math.log(Math.max(P - a * T ** 4 / 3, 1e-3 * P) * 0.6 * amu / (k * T)))),
         temperature: (P, rho, X) => Math.exp(invert(x => Math.log(gas.pressure(rho, Math.exp(x), X)), Math.log(P), Math.log(P * 0.6 * amu / (rho * k)))),
-        // ∇ of the gas given ∇rad and ∇ad, and for the mixing length its local state: P, T, ρ, κ, cP, δ, gravity g
-        gradient: (gradRad, gradAd, { P, T, rho, kappa, cP, delta, g }) => {
+        // ∇ of the gas given ∇rad and ∇ad, and for the mixing length its local state: P, T, ρ, κ, cP, δ, β, gravity g
+        gradient: (gradRad, gradAd, { P, T, rho, kappa, cP, delta, beta, g }) => {
             if (convection !== 'mlt') return Math.min(gradRad, gradAd);
             const H = P / (rho * g), l = alpha * H;
-            return mixingLength(gradRad, gradAd, 3 * a * c * T ** 3 / (cP * rho * rho * kappa * l * l) * Math.sqrt(8 * H / (g * delta)));
+            const grad = mixingLength(gradRad, gradAd, 3 * a * c * T ** 3 / (cP * rho * rho * kappa * l * l) * Math.sqrt(8 * H / (g * delta)));
+            return mltpp && grad > gradAd && beta < 1 ? eddington(grad, gradAd, beta) : grad;
         }
     };
     // The photosphere of a star of mass M, radius R and luminosity L, where the grey atmosphere of Eddington has τ = 2/3 and

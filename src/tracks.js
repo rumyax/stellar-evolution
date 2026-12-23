@@ -1,39 +1,44 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { runAll } from './pool.js';
-import { ageText, hurleyMS, isochrone, tracksReport } from './tracks-report.js';
+import { newRun, oldRun } from './runs.js';
+import { ageText, hurleyMS, writeReport } from './tracks-report.js';
 
-// Tracks for a set of masses, each from its zero-age main sequence as far as `until` (see evolution.evolve: the tip of the
-// asymptotic giant branch, the helium flash or the end of helium burning, the end of hydrogen burning), evolved side by side on
-// worker threads; then isochrones, lifetimes, Kippenhahn diagrams and the masses left
+// Tracks for a set of masses, each from its zero-age main sequence as far as `until` (see evolution.evolve: the end of hydrogen
+// burning, the helium flash or the end of helium burning, the tip of the asymptotic giant branch, a white dwarf), evolved side by
+// side on worker threads; then isochrones, lifetimes, Kippenhahn diagrams and the masses left. `npm run tracks [-- config.json]`.
+// Every star writes its files as it goes (runs.js): a run stopped by whatever cause goes on where it was with
+// `npm run tracks -- --resume runs/<start>-tracks`, and one stopped by a limit with a higher one (--max-steps, --max-hours; also
+// --threads for this time). `node src/tracks-report.js runs/<start>-tracks` draws the page at any time
 
-const config = JSON.parse(readFileSync(process.argv[2] ?? 'config.json', 'utf8'));
+const { values: flags, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['resume', 'max-steps', 'max-hours', 'threads'].map(name => [name, { type: 'string' }])) });
+const config = JSON.parse(readFileSync(flags.resume ? join(flags.resume, 'config.json') : positionals[0] ?? 'config.json', 'utf8'));
 const { X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 2, overshoot = 0, runsPath = './runs/' } = config;
-const { reimers = 0, blocker = 0 } = config.wind ?? {};
-const {
-    masses = [0.6, 0.8, 1, 1.5, 2, 3, 5, 10, 20, 30], cells = 600, maxAge = 2e10, until = 'helium', threads = availableParallelism(),
-    isochrones = [1e7, 1e8, 1e9, 4.57e9, 1e10], kippenhahn = [1, 1.5, 5, 20]
-} = config.tracks ?? {};
-const settings = { X, Z, eos, opacity, convection, alpha, overshoot };
+const { reimers = 0, blocker = 0 } = config.wind ?? {}, { masses = [0.6, 0.8, 1, 1.5, 2, 3, 5, 10, 20, 30], cells = 600, maxAge = 2e10, until = 'helium', profiles = [] } = config.tracks ?? {};
+const threads = +(flags.threads ?? config.tracks?.threads ?? availableParallelism());
+const maxSteps = +(flags['max-steps'] ?? config.tracks?.maxSteps ?? 50000), maxHours = +(flags['max-hours'] ?? config.tracks?.maxHours ?? Infinity);
 
-const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-');
-const dir = join(runsPath, `${stamp}-tracks`);
-mkdirSync(dir, { recursive: true });
-writeFileSync(join(dir, 'config.json'), JSON.stringify(config, null, 4));
+// carried on, a run leaves the tracks that have ended as they are, but for those that failed with an error or at a limit now higher
+const dir = flags.resume ? oldRun(flags.resume) : newRun(runsPath, 'tracks', config);
+const ended = M => {
+    const file = join(dir, `track-${M}.json`);
+    if (!existsSync(file)) return false;
+    const { reason, error, steps } = JSON.parse(readFileSync(file, 'utf8'));
+    return !(error || reason === 'maxHours' || reason === 'maxSteps' && steps < maxSteps);
+};
+const left = masses.filter(M => !ended(M)), started = performance.now();
+console.log(`${left.length}${flags.resume ? ` of ${masses.length}` : ''} tracks, X = ${X}, Z = ${Z}, ${cells} cells, ${threads} threads → ${dir}`);
+const physics = { X, Z, eos, opacity, convection, alpha, overshoot }, options = { cells, maxAge, maxSteps, maxHours, until, reimers, blocker, profiles };
+await runAll(left.map(M => ({ M, physics, options, save: { dir, name: `-${M}` } })), threads, ({ M, reason, error, steps, seconds, last }, done, total) => {
+    const end = error ? `failed, ${error}`
+        : `${reason} at ${ageText(last.age)}, ${steps} steps, L ${last.L.toPrecision(3)}, M ${last.M.toFixed(3)} Msun, helium core ${(last.heliumCore * last.M).toFixed(3)} Msun`;
+    console.log(`${String(done).padStart(3)}/${total} ${String(M).padStart(5)} Msun: ${end}, ${seconds.toFixed(1)} s`);
+});
 
-console.log(`${masses.length} tracks, X = ${X}, Z = ${Z}, ${cells} cells, ${threads} threads → ${dir}`);
-const started = performance.now();
-const tracks = await runAll(masses.map(M => ({ M, physics: settings, options: { cells, maxAge, until, reimers, blocker } })), threads, (t, done, total) => console.log(
-    `${String(done).padStart(3)}/${total} ${String(t.M).padStart(5)} Msun: ${t.error ? `failed, ${t.error}` : `${t.reason} at ${ageText(t.history.at(-1).age)}, ${t.steps} steps, L ${t.history.at(-1).L.toPrecision(3)}, M ${t.history.at(-1).M.toFixed(3)} Msun, helium core ${(t.history.at(-1).heliumCore * t.history.at(-1).M).toFixed(3)} Msun`}, ${t.seconds.toFixed(1)} s`));
-const seconds = (performance.now() - started) / 1000;
-
-writeFileSync(join(dir, 'tracks.json'), JSON.stringify(tracks.map(({ M, reason, steps, failures, seconds, error, history }) => ({ M, reason, steps, failures, seconds, error, history }))));
-for (const t of tracks.filter(t => !t.error)) writeFileSync(join(dir, `end-${t.M}.json`), JSON.stringify(t.profiles.at(-1)));
-writeFileSync(join(dir, 'isochrones.json'), JSON.stringify(isochrones.map(age => ({ age, stars: isochrone(tracks.filter(t => !t.error), age) })), null, 1));
-writeFileSync(join(dir, 'report.html'), tracksReport({ settings, wind: { reimers, blocker }, tracks, ages: isochrones, kippenhahn, seconds, threads, until }));
-
-console.log(`done in ${seconds.toFixed(0)} s`);
+const tracks = writeReport(dir);
+console.log(`done in ${((performance.now() - started) / 1000).toFixed(0)} s`);
 console.log('  M/Msun   main sequence   Hurley et al.   ratio');
 for (const t of tracks.filter(t => !t.error && t.history.some(h => h.Xc < 1e-4)).sort((a, b) => a.M - b.M)) {
     const ours = t.history.find(h => h.Xc < 1e-4).age, theirs = Math.abs(Z - 0.02) < 1e-9 ? hurleyMS(t.M) : NaN;

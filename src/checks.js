@@ -1,0 +1,252 @@
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { gunzipSync } from 'node:zlib';
+import { G, Lsun, Msun, amu, k, year } from './constants.js';
+import { electronGas, electrons } from './electrons.js';
+import { differences, idealGas, sahaGas } from './eos.js';
+import { evolve, zamsStar } from './evolution.js';
+import { faceMasses } from './mesh.js';
+import { frequency, radialModes } from './oscillations.js';
+import { createPhysics } from './physics.js';
+import { laneEmden } from './polytrope.js';
+import { henyey } from './polytropes.js';
+import { keeper } from './runs.js';
+import { describe, toutZAMS, work } from './star.js';
+import { coolingStart, hurleyMS, leaving } from './tracks-report.js';
+
+// Checks of the model, `npm run checks [-- eos star ...]`: the solvers, the microphysics, static stars, the energy and the repeatability
+// of an evolution, the Sun with its oscillations, how the reports read a track, and the hard moments of a life (data/benches), each
+// from a model saved shortly before. The groups run side by side on worker threads. A check passes within its bound, which is what the
+// code reached when the check was written, with some room: a failure means that something has changed, for better or worse. The
+// program ends with 1 if any failed
+
+const groups = {
+    // The two solvers on polytropes, whose structure is known
+    solvers: ({ below, near }) => {
+        const n1 = laneEmden(1);
+        below('Lane–Emden n = 1 against sin ξ / ξ, largest error', Math.max(...n1.xi.slice(1).map((x, i) => Math.abs(n1.theta[i + 1] - Math.sin(x) / x))), 1e-11);
+        near('Lane–Emden n = 3: ξ₁ (Horedt 1986)', laneEmden(3).surface.xi, 6.89684862, 1e-8);
+        const [coarse, fine] = [200, 400].map(cells => henyey(1.5, cells)), off = run => Math.abs(run.rhoc / run.rhocExact - 1);
+        below('Henyey solver, n = 1.5 on 400 cells: error of ρc', off(fine), 7e-5);
+        near('its order of convergence from 200 to 400 cells', Math.log2(off(coarse) / off(fine)), 1.92, 0.05);
+    },
+
+    // The equation of state: its derivatives, its limits, and whether its pressure and energy belong to one free energy
+    eos: ({ below, near }) => {
+        const gas = sahaGas(0.02), ideal = idealGas(0.02), states = [];
+        for (let t = 3.5; t <= 7.61; t += 0.05) for (let R = -7; R <= 1.01; R += 0.25) states.push([10 ** (R + 3 * (t - 6)), 10 ** t, 0.7, 0, 0]); // the band of the stars
+        for (let t = 6; t <= 8.51; t += 0.1) for (let r = 1; r <= 6.31; r += 0.25) states.push([10 ** r, 10 ** t, 0, 0, 0], [10 ** r, 10 ** t, 0, 0.4, 0.58]); // helium and carbon–oxygen cores
+        const off = eos => states.map(state => {
+            const s = eos.state(...state), d = differences(eos.thermo, ...state);
+            return Math.max(...['chiRho', 'chiT', 'cV'].map(key => Math.abs(s[key] / d[key] - 1)));
+        }).sort((a, b) => a - b);
+        for (const [name, eos] of [['Saha gas', gas], ['ideal gas', ideal]]) {
+            const e = off(eos);
+            below(`${name}, ${states.length} states: χρ, χT and cV against central differences, median`, e[e.length >> 1], 5e-8);
+            below('and the largest (across the nodes of the electron table)', e.at(-1), 2e-5);
+        }
+        // (∂u/∂ln ρ) at constant T must be (P / ρ)(1 − χT)
+        const h = 1e-4, maxwell = states.map(([rho, T, X, C, O]) => {
+            const s = gas.state(rho, T, X, C, O), du = (gas.thermo(rho * Math.exp(h), T, X, C, O).u - gas.thermo(rho * Math.exp(-h), T, X, C, O).u) / (2 * h);
+            return Math.abs(du - s.P / rho * (1 - s.chiT)) / s.u;
+        }).sort((a, b) => a - b);
+        below('P and u of one free energy: how far the Maxwell relation is off, in units of u, median', maxwell[maxwell.length >> 1], 4e-5);
+        below('and in 99% of the states', maxwell[Math.floor(0.99 * maxwell.length)], 0.03);
+        // electrons at zero temperature, P = (πm⁴c⁵/3h³)[x(2x² − 3)√(x² + 1) + 3 asinh x], x = p_F/mc (Chandrasekhar)
+        const mu = 9.7393e5, cold = [1e4, 1e6, 1e8].map(rho => { const x = Math.cbrt(rho / mu); return electronGas(rho / amu, 1e5).P / (6.0023e22 * (x * (2 * x * x - 3) * Math.sqrt(x * x + 1) + 3 * Math.asinh(x))) - 1; });
+        below('cold electrons at ρ/μe = 10⁴, 10⁶, 10⁸ g/cm³ against Chandrasekhar’s formula', Math.max(...cold.map(Math.abs)), 1e-5);
+        let table = 0;
+        for (let i = 0; i < 400; i++) {
+            const n = 10 ** (20 + 12 * ((i * 0.618034) % 1)), T = 10 ** (4 + 5 * ((i * 0.754878) % 1)), a = electrons(n, T), b = electronGas(n, T);
+            table = Math.max(table, Math.abs(a.P / b.P - 1), Math.abs(a.U / b.U - 1));
+        }
+        below('the electron table against the integrals between its nodes, P and U', table, 1e-4);
+        const physics = createPhysics({ X: 0.7, Z: 0.02 }), there = states.filter((s, i) => i % 7 === 0).map(([rho, T, X, C, O]) => Math.abs(physics.density(gas.pressure(rho, T, X, C, O), T, X, C, O) / rho - 1));
+        below('ρ found back from P and T', Math.max(...there), 1e-9);
+        const thin = gas.state(1e-6, 3e6, 0.7);
+        near('a hot thin gas: P over ρkT/μm + aT⁴/3', thin.P / (1e-6 * k * 3e6 / (thin.mu * amu) + 7.5657e-15 * 3e6 ** 4 / 3), 1, 1e-4);
+    },
+
+    // The opacities and the burning
+    physics: ({ near }) => {
+        const physics = createPhysics({ X: 0.7, Z: 0.02 }), kappa = (logT, logR) => Math.log10(physics.opacity(10 ** (logR + 3 * (logT - 6)), 10 ** logT, 0.7));
+        for (const [logT, logR, published, set] of [[5.3, -3, 1.540, 'OPAL'], [6, -3, 0.585, 'OPAL'], [7, -1, 0.493, 'OPAL'], [3.5, -3, -3.956, 'Ferguson et al.'], [3.6, -4, -3.872, 'Ferguson et al.']])
+            near(`log κ at log T = ${logT}, log R = ${logR}, X = 0.7, Z = 0.02 (${set})`, kappa(logT, logR), published, 1e-6);
+        near('κ of a hot thin gas against electron scattering, 0.2(1 + X), at log T = 7.5', 10 ** kappa(7.5, -8), 0.34 / (1 + (10 ** 7.5 / 4.5e8) ** 0.86), 0.03);
+        const slope = (key, rho, T, X, C = 0) => { const e = f => physics.burning(rho, T * Math.exp(f), X, C, 0, physics.state(rho, T * Math.exp(f), X, C, 0))[key]; return Math.log(e(0.01) / e(-0.01)) / 0.02; };
+        near('ε_pp ∝ T^ν at 15 MK (Kippenhahn et al.: ν ≈ 4)', slope('pp', 100, 1.5e7, 0.7), 4, 0.1);
+        near('ε_CNO at 20 MK (ν ≈ 18)', slope('cno', 100, 2e7, 0.7), 18, 0.05);
+        near('ε_3α at 100 MK (ν ≈ 40)', slope('alpha', 1e4, 1e8, 0), 40, 0.05);
+        let lo = 1e7, hi = 3e7;
+        while (hi - lo > 1e3) { const T = (lo + hi) / 2, b = physics.burning(100, T, 0.7, 0, 0, physics.state(100, T, 0.7)); if (b.cno > b.pp) hi = T; else lo = T; }
+        near('the CNO cycle overtakes the pp chain at 100 g/cm³, MK (textbooks: 17–18)', lo / 1e6, 17.5, 0.05);
+    },
+
+    // Static stars: against Tout et al. (1996), the virial theorem, the energy they make against the light, convergence with the mesh
+    star: ({ below, near }) => {
+        const physics = createPhysics({ X: 0.7, Z: 0.02 });
+        for (const [M, L, R] of [[1, 0.7305, 0.8910], [5, 527.6, 2.797]]) {
+            const [coarse, model] = [300, 600].map(cells => zamsStar(M, physics, cells)), { summary, cell } = describe(model), fit = toutZAMS(M), N = model.dm.length;
+            near(`${M} Msun: L, L☉, as when this was written (Tout et al.: ${fit.L.toPrecision(3)})`, summary.L, L, 2e-3);
+            near(`R, R☉ (Tout et al.: ${fit.R.toPrecision(3)})`, summary.R, R, 2e-3);
+            below('L on 300 cells against 600', Math.abs(describe(coarse).summary.L / summary.L - 1), 2e-3);
+            // 3 ∫ P/ρ dm = −Ω + 4πR³P at the surface
+            const { m } = faceMasses(model.dm, model.M), heat = cell.reduce((sum, x, j) => sum + 3 * x.P / x.rho * model.dm[j], 0);
+            const omega = cell.reduce((sum, _, j) => sum + G * m[j + 1] * (j < N - 1 ? (model.dm[j] + model.dm[j + 1]) / 2 : model.dm[j] / 2) / Math.exp(model.lnR[j + 1]), 0);
+            near('the virial theorem, 3∫P/ρ dm over ∫Gm/r dm', heat / omega, 1, 1e-4);
+        }
+    },
+
+    // The heat of a shell squeezed in one step without any (along its adiabat, in the gas at the base of a giant's envelope): nothing
+    // but Δu + ∫P dV may come out of it, however much it is squeezed
+    heat: ({ below }) => {
+        const gas = sahaGas(0.02), rho0 = 1e-8, T0 = 2e5, before = gas.state(rho0, T0, 0.7);
+        for (const [squeeze, bound] of [[1.01, 1e-8], [10, 1e-4], [300, 1e-3]]) {
+            // T along the adiabat, d ln T = (Γ₁ − χρ)/χT d ln ρ, by the midpoint rule
+            const slope = (r, t) => { const s = gas.state(Math.exp(r), Math.exp(t), 0.7); return (s.gamma1 - s.chiRho) / s.chiT; }, n = 400, h = Math.log(squeeze) / n;
+            let r = Math.log(rho0), t = Math.log(T0);
+            for (let i = 0; i < n; i++) { const half = t + h / 2 * slope(r, t); t += h * slope(r + h / 2, half), r += h; }
+            const after = gas.state(Math.exp(r), Math.exp(t), 0.7), done = work(after.P, Math.exp(r), before.P, rho0), gained = after.u - before.u;
+            below(`gas of 2·10⁵ K and 10⁻⁸ g/cm³ squeezed ${squeeze} times in a step without heat: the heat that seems to come out, of the work`, Math.abs((gained + done) / done), bound);
+        }
+    },
+
+    // An evolution: its energy adds up, and a run stopped and carried on repeats the run that went through
+    evolution: ({ below, yes }) => {
+        const physics = createPhysics({ X: 0.7, Z: 0.02, overshoot: 0.2 }), options = { cells: 400, until: 'dwarf', reimers: 0.3, blocker: 0.1 };
+        for (const [name, start, M, bound] of [['1 Msun on the main sequence', null, 1, 3e-6], ['1 Msun as a red giant', bench('red-giant')?.state, 1, 2e-4]]) if (start !== undefined) {
+            const { off, light } = budget(physics, M, { ...options, reimers: 0, blocker: 0, start }, start ? 15 : 40);
+            below(`${name}: the energy of the star against what it burns less what it shines, of its light`, off / light, bound);
+        }
+        const whole = evolve(5, physics, { ...options, maxSteps: 40 }), first = evolve(5, physics, { ...options, maxSteps: 17 });
+        const { state, history } = JSON.parse(JSON.stringify({ state: first.state, history: first.history })), rest = evolve(5, physics, { ...options, maxSteps: 40, start: { ...state, history } });
+        yes('5 Msun stopped after 17 steps and carried on to 40 repeats the run through, digit for digit', JSON.stringify([whole.history, whole.state]) === JSON.stringify([rest.history, rest.state]));
+    },
+
+    // The files of a run: a star killed between two states, in the middle of writing a record, goes on as if nothing had happened
+    files: ({ yes }) => {
+        const dir = mkdtempSync(join(tmpdir(), 'stellar-checks-')), physics = createPhysics({ X: 0.7, Z: 0.02 }), read = name => readFileSync(join(dir, name), 'utf8');
+        const live = (name, maxSteps) => { const { start, onKeep, onProfile, finish } = keeper(dir, name, 5); return { finish, run: evolve(5, physics, { cells: 200, keepEvery: 8, maxSteps, start, onKeep, onProfile }) }; };
+        try {
+            const through = live('-through', 30), brief = through.finish(through.run);
+            live('-killed', 19); // its last state is of step 16, and it never comes to its end
+            appendFileSync(join(dir, 'history-killed.jsonl'), `${JSON.stringify(through.run.history[17])}\n{"age":7312`);
+            const again = live('-killed', 30);
+            again.finish(again.run);
+            yes('a star killed after 19 steps goes on from its state of step 16 and leaves the same history, last model and state', ['history*.jsonl', 'end*.json'].every(name =>
+                read(name.replace('*', '-through')) === read(name.replace('*', '-killed'))) && JSON.stringify(through.run.state) === JSON.stringify(again.run.state));
+            yes('the track in brief tells how it ended', brief.reason === 'maxSteps' && brief.steps === 30 && brief.last.age === through.run.history[30].age);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    },
+
+    // The Sun, by its calibration of 600 cells: today's Sun and its radial oscillations, as the BiSON telescopes heard them
+    sun: ({ near, below }) => {
+        const ZX = 0.0245, X = (1 - 0.26574) / (1 + ZX), physics = createPhysics({ X, Z: ZX * X, alpha: 1.9322, overshoot: 0.2 });
+        const { profiles: [today] } = evolve(1, physics, { cells: 600, maxAge: 4.57e9, profiles: [4.57e9] }), s = today.summary;
+        near('L at 4.57 Gyr, L☉', s.L, 1, 2e-3);
+        near('R, R☉', s.R, 1, 2e-3);
+        near('the center, MK (standard solar models: 15.7)', s.Tc / 1e6, 15.47, 2e-3);
+        near('the base of the convective zone, R☉ (helioseismology: 0.713; no settling of helium here)', s.zones.at(-1).r[0], 0.7336, 2e-3);
+        // radial modes n = 6–24 without n = 7, µHz, for the quiet Sun (Broomhall et al. 2009, table 3)
+        const heard = {
+            6: 972.613, 8: 1263.162, 9: 1407.481, 10: 1548.333, 11: 1686.597, 12: 1822.196, 13: 1957.421, 14: 2093.518, 15: 2228.749, 16: 2362.788,
+            17: 2496.180, 18: 2629.668, 19: 2764.142, 20: 2899.022, 21: 3033.754, 22: 3168.618, 23: 3303.520, 24: 3438.992
+        };
+        const nu = radialModes(today, physics, 24).map(frequency), off = Object.entries(heard).map(([n, v]) => Math.abs(nu[n - 1] / v - 1));
+        below('radial oscillations n = 6–24 against the Sun’s (Broomhall et al. 2009), the largest difference', Math.max(...off), 5e-3);
+    },
+
+    // How the reports read a track past the asymptotic giant branch, on histories made up for it
+    reading: ({ yes, near }) => {
+        const star = (age, Teff, R, phase, envelope) => ({ age, Teff, R, phase, envelope, M: 0.6, Xc: 0, Yc: 0, etac: 100, L: 1000 });
+        const branch = [star(0, 3500, 200, 'asymptotic giant', 0.02), star(100, 3600, 180, 'post-AGB', 0.0059)], cooled = [star(5e6, 40000, 0.02, 'white dwarf', 1e-4), star(1e9, 9000, 0.013, 'white dwarf', 1e-4)];
+        const crossing = [star(1100, 7200, 40, 'post-AGB', 1e-3), star(3000, 30000, 1.5, 'post-AGB', 8e-4), star(6100, 110000, 0.1, 'post-AGB', 3e-4)];
+        const plain = leaving({ history: [...branch, ...crossing, ...cooled] });
+        yes('a star that just crosses: no loop, though the white dwarf ends far cooler than its hottest', plain.reborn === null && !plain.early);
+        near('its time from an envelope of 1% to 7080 K, years', plain.tr, 1000, 1e-9);
+        near('and from there to its hottest', plain.cross, 5000, 1e-9);
+        const loop = [star(6500, 5000, 90, 'post-AGB', 3e-4), star(30000, 115000, 0.08, 'post-AGB', 2e-4)], late = leaving({ history: [...branch, ...crossing, ...loop, ...cooled] });
+        yes('a very late flash: a loop back to 5000 K, its crossing timed to the hottest point before it', late.reborn.Teff === 5000 && !late.early && late.cross === 5000);
+        yes('its cooling counted from the hottest point after the loop', coolingStart([...crossing, ...loop, ...cooled]).start.age === 30000);
+        const soon = leaving({ history: [...branch, star(1100, 9000, 20, 'post-AGB', 2e-3), star(1400, 4200, 108, 'post-AGB', 1.9e-3), star(70000, 113000, 0.07, 'post-AGB', 3e-4), ...cooled] });
+        yes('a flash early in the crossing, before the star is hot: passed over', soon.early && soon.hottest.age === 70000);
+        near('main-sequence lifetime of 5 Msun by Hurley et al. (2000), Myr', hurleyMS(5) / 1e6, 104, 5e-3);
+    }
+};
+
+// The hard moments of a life, a group each: a state kept shortly before one (data/benches/<name>.json.gz) and the steps that followed it
+// then. The star must get through as many steps, without failing much more often, and be at the end the star it was: L, R and Teff at
+// the same time after the state, within `within` of the bench (more where the star changes by the day)
+const folder = new URL('../data/benches/', import.meta.url).pathname;
+const bench = name => { const file = `${folder}${name}.json.gz`; return existsSync(file) ? JSON.parse(gunzipSync(readFileSync(file)).toString()) : undefined; };
+for (const file of existsSync(folder) ? readdirSync(folder).sort() : []) groups[file.replace('.json.gz', '')] = ({ below, yes }) => {
+    const { M, what, physics, options, state, after, failures, within } = bench(file.replace('.json.gz', ''));
+    const run = evolve(M, createPhysics(physics), { ...options, start: state, maxSteps: after.length }), then = run.history.slice(1).map(h => [h.dt, h.L, h.R, h.Teff]);
+    const passed = list => list.reduce((sum, [dt]) => sum + dt, 0), common = Math.min(passed(then), passed(after));
+    // ln L, ln R and ln Teff of a list of steps at a time after the state, linear between its steps
+    const at = list => {
+        let t = 0, last = list[0];
+        for (const now of list) {
+            if (t + now[0] >= common * (1 - 1e-12)) { const w = Math.min(1, (common - t) / now[0]); return [1, 2, 3].map(q => (1 - w) * Math.log(last[q]) + w * Math.log(now[q])); }
+            t += now[0], last = now;
+        }
+        return [1, 2, 3].map(q => Math.log(last[q]));
+    };
+    const [a, b] = [at(then), at(after)];
+    yes(`${what}: it takes its ${after.length} steps`, run.reason === 'maxSteps');
+    below('steps that failed on the way', run.failures - (state.failures ?? 0), failures + 5);
+    below(`L, R and Teff ${text(common)} years later against the star it was then, the largest difference`, Math.max(...a.map((v, q) => Math.abs(v - b[q]))), within);
+};
+
+// the energy of a star, heat and gravity, erg
+const energy = (physics, { M, dm, lnRho, lnT, lnR, X, C, O }) => {
+    const { m } = faceMasses(dm, M), N = dm.length;
+    let sum = 0;
+    for (let j = 0; j < N; j++) sum += dm[j] * physics.thermo(Math.exp(lnRho[j]), Math.exp(lnT[j]), X[j], C[j], O[j]).u - G * m[j + 1] * (j < N - 1 ? (dm[j] + dm[j + 1]) / 2 : dm[j] / 2) / Math.exp(lnR[j + 1]);
+    return sum;
+};
+// over `steps` steps on one mesh: how much the energy of the star (at the composition of the end of each step) went apart from what it
+// burnt less what it shone, and its light
+const budget = (physics, M, options, steps) => {
+    let last = null, off = 0, light = 0;
+    const kept = m => ({ M: m.M, ...Object.fromEntries(['dm', 'lnRho', 'lnT', 'lnR', 'X', 'C', 'O'].map(key => [key, m[key].slice()])) });
+    evolve(M, physics, { ...options, maxSteps: steps, remeshEvery: Infinity, onStep: (h, n, model) => {
+        if (last) {
+            const dt = h.dt * year, gained = energy(physics, model) - energy(physics, { ...last, X: model.X, C: model.C, O: model.O });
+            off += Math.abs(gained - (h.nuclear * h.L + h.Lhelium - h.Lneutrino - h.L) * Lsun * dt), light += h.L * Lsun * dt;
+        }
+        last = kept(model);
+    } });
+    return { off, light };
+};
+
+const text = v => typeof v !== 'number' ? String(v) : v !== 0 && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e6) ? v.toExponential(1) : String(+v.toPrecision(5));
+if (isMainThread) {
+    const wanted = process.argv.slice(2), unknown = wanted.filter(name => !groups[name]), names = wanted.length ? wanted : Object.keys(groups), began = performance.now();
+    if (unknown.length) { console.error(`no checks named ${unknown.join(', ')}; there are ${Object.keys(groups).join(', ')}`); process.exit(1); }
+    let failed = 0, passed = 0, next = 0;
+    await Promise.all(Array.from({ length: Math.min(names.length, Math.max(1, availableParallelism() >> 1)) }, async () => {
+        while (next < names.length) {
+            const name = names[next++], { results, seconds, error } = await new Promise(resolve => {
+                const worker = new Worker(new URL(import.meta.url), { workerData: name, resourceLimits: { maxYoungGenerationSizeMb: 16 } });
+                worker.on('message', resolve), worker.on('error', error => resolve({ results: [], seconds: 0, error }));
+            });
+            console.log(`\n${name} (${seconds.toFixed(0)} s)`);
+            for (const [ok, what, result] of results) console.log(`  ${ok ? 'ok  ' : 'FAIL'}  ${what}: ${result}`), ok ? passed++ : failed++;
+            if (error) console.log(`  FAIL  ${error.stack ?? error}`), failed++;
+        }
+    }));
+    console.log(`\n${passed} passed, ${failed} failed, ${((performance.now() - began) / 1000).toFixed(0)} s`);
+    process.exitCode = failed ? 1 : 0;
+} else {
+    const results = [], began = performance.now();
+    const tools = {
+        below: (what, value, bound) => results.push([value <= bound, what, `${text(value)} (at most ${text(bound)})`]),
+        near: (what, value, reference, within) => results.push([Math.abs(value / reference - 1) <= within, what, `${text(value)} (${text(reference)} ± ${text(100 * within)}%)`]),
+        yes: (what, truth) => results.push([!!truth, what, truth ? 'yes' : 'no'])
+    };
+    try { groups[workerData](tools); } catch (error) { results.push([false, 'it ran to its end', error.stack]); }
+    parentPort.postMessage({ results, seconds: (performance.now() - began) / 1000 });
+}

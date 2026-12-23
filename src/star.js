@@ -3,8 +3,8 @@ import { cellMasses, faceMasses, remesh } from './mesh.js';
 import { atMassFraction, laneEmden } from './polytrope.js';
 import { newton } from './solver.js';
 
-// A static star, in hydrostatic and thermal equilibrium, by the Henyey method. Unknowns of block k: ln ρ and ln T of cell k,
-// ln r and L of its outer face k + 1. The equations of block k:
+// A static star, in hydrostatic and thermal equilibrium, by the Henyey method. Unknowns of block k: ln ρ (or ln P, see solve)
+// and ln T of cell k, ln r and L of its outer face k + 1. The equations of block k:
 //   mass       r³(k+1) − r³(k) = 3 dm(k) / 4πρ(k)
 //   energy     L(k+1) − L(k) = dm(k) ε(k)
 //   pressure   P(k) − P(k+1) = G m(k+1) dm̄ / 4πr⁴(k+1), dm̄ the mass between the two cell centers
@@ -24,44 +24,84 @@ export const toutZAMS = M => ({
 
 const nv = 4;
 
-// the state of a cell: P, ∇ad, cP, δ from the equation of state, κ, the burning and its sum ε less the neutrinos
+// the state of a cell: what the equations need of the equation of state, κ, and ε, the burning less the neutrinos; the rest of the
+// state of the gas (state) and the burning by its parts (burn) for describe
 const cellState = (physics, rho, T, X, C, O) => {
-    const state = physics.state(rho, T, X, C, O), burn = physics.burning(rho, T, X, C, O, state);
-    return { ...state, ...burn, rho, T, X, C, O, kappa: physics.opacity(rho, T, X, C, O, state), eps: burn.pp + burn.cno + burn.alpha + burn.carbon - burn.neutrino };
+    const state = physics.state(rho, T, X, C, O), burn = physics.burning(rho, T, X, C, O, state), { P, u, beta, gradAd, cP, delta, chiRho } = state;
+    return { rho, T, P, u, beta, gradAd, cP, delta, chiRho, kappa: physics.opacity(rho, T, X, C, O, state), eps: burn.pp + burn.cno + burn.alpha + burn.carbon - burn.neutrino, state, burn };
 };
 
 // the state on face k + 1 between cells k and k + 1, linear by the mass of the cells
 const faceState = (cells, dm, k) => {
-    const w = dm[k + 1] / (dm[k] + dm[k + 1]), mix = key => w * cells[k][key] + (1 - w) * cells[k + 1][key];
-    return { P: mix('P'), T: mix('T'), rho: mix('rho'), kappa: mix('kappa'), gradAd: mix('gradAd'), cP: mix('cP'), delta: mix('delta') };
+    const p = cells[k], q = cells[k + 1], w = dm[k + 1] / (dm[k] + dm[k + 1]), v = 1 - w;
+    return {
+        P: w * p.P + v * q.P, T: w * p.T + v * q.T, rho: w * p.rho + v * q.rho, kappa: w * p.kappa + v * q.kappa,
+        gradAd: w * p.gradAd + v * q.gradAd, cP: w * p.cP + v * q.cP, delta: w * p.delta + v * q.delta, beta: w * p.beta + v * q.beta
+    };
+};
+
+// The work ∫P dV a gram does as it goes from the state P₀, ρ₀ to P, ρ along a power law of P and V = 1/ρ: ln(V/V₀) times the
+// logarithmic mean of PV and P₀V₀. For small changes it is the mean pressure times ΔV; but a shell of a thin envelope that settles
+// onto the burning shells may be squeezed a hundredfold in one step, and the mean of the two pressures would then make tens of times
+// the work, heat out of nothing (it once gave more than half of the light of stars leaving the AGB, and swelled their envelopes)
+export const work = (P, rho, P0, rho0) => {
+    const a = P / rho, b = P0 / rho0, x = Math.log(a / b);
+    return Math.log(rho0 / rho) * (Math.abs(x) < 0.01 ? Math.sqrt(a * b) * (1 + x * x / 24 * (1 + x * x / 80)) : (a - b) / x);
 };
 
 // Newton iterations on the model (changed in place) until it satisfies its equations. In a time step from a previous model dt
 // earlier (ρ, P and u of its cells, the same mass shells, at their new composition) the shells also release the heat they lose,
-// by the first law: ε_grav = −(du + P d(1/ρ)) / dt, with P the mean of the two states. Taking u from the equation of state at
-// both ends keeps the heat right however far a shell moves in a step, as when it sinks from a red giant's envelope into its
-// degenerate core. A cell is computed again only when its ln ρ or ln T change: of the 12 perturbed points of the Jacobian,
+// by the first law: ε_grav = −(Δu + ∫P d(1/ρ)) / dt. Taking u from the equation of state at both ends, and the work along a path
+// between them, keeps the heat right however far a shell moves in a step, as when it sinks from a red giant's envelope into its
+// degenerate core. A cell is computed again only when its ln P or ln T change: of the 12 perturbed points of the Jacobian,
 // those of ln r and L leave all cells as they were.
-export const solve = (model, { previous = null, dt = 0, ...options } = {}) => {
+// With `unknown: 'auto'`, the unknown of a cell where radiation gives more than half of the pressure (β = Pgas/P < 0.5 at the
+// start) is ln P instead of ln ρ: at the base of the thin envelope of a luminous giant (β down to 0.1) the equations fix P,
+// which ρ hardly moves there, and Newton's corrections of ln ρ would be ten times those of ln P. ρ comes from P and T by the
+// secant method, from the cell's last ρ; where P falls below the pressure of the radiation alone there is none, and the
+// correction is halved. 'pressure' puts every cell on ln P (which fails from the crude first guess of a zero-age star);
+// 'density', the default, every cell on ln ρ. Tried on 2–2.5 Msun leaving the AGB, 'auto' sped a stalled model up for a
+// while but did not get it through (see docs/numerics.md).
+export const solve = (model, { previous = null, dt = 0, unknown = 'density', ...options } = {}) => {
     const { M, physics, dm, X, C, O } = model, N = dm.length, { m } = faceMasses(dm, M), Lscale = model.L[N];
-    const y = new Float64Array(N * nv);
+    const y = new Float64Array(N * nv), lnRho = Float64Array.from(model.lnRho), chi = new Float64Array(N).fill(1), byPressure = new Uint8Array(N);
     for (let k = 0; k < N; k++) {
-        y[nv * k] = model.lnRho[k], y[nv * k + 1] = model.lnT[k];
-        y[nv * k + 2] = model.lnR[k + 1], y[nv * k + 3] = model.L[k + 1] / Lscale;
+        const gas = unknown === 'density' ? null : physics.thermo(Math.exp(lnRho[k]), Math.exp(model.lnT[k]), X[k], C[k], O[k]);
+        byPressure[k] = unknown === 'pressure' || unknown === 'auto' && gas.beta < 0.5 ? 1 : 0;
+        y[nv * k] = byPressure[k] ? Math.log(gas.P) : lnRho[k];
+        y[nv * k + 1] = model.lnT[k], y[nv * k + 2] = model.lnR[k + 1], y[nv * k + 3] = model.L[k + 1] / Lscale;
     }
+    // ln ρ of cell k at ln P and T: secant steps from its last ln ρ, the first along its last χρ = ∂ln P/∂ln ρ; failing that, the
+    // bracketing search of physics.density
+    const densityAt = (k, lnP, T) => {
+        const f = x => Math.log(physics.pressure(Math.exp(x), T, X[k], C[k], O[k])) - lnP;
+        let x0 = lnRho[k], f0 = f(x0);
+        if (Math.abs(f0) < 1e-13) return x0;
+        let x1 = x0 - f0 / chi[k];
+        for (let i = 0; i < 12; i++) {
+            const f1 = f(x1);
+            if (Math.abs(f1) < 1e-13) return x1;
+            if (!Number.isFinite(f1) || f1 === f0) break;
+            [x0, f0, x1] = [x1, f1, x1 - f1 * (x1 - x0) / (f1 - f0)];
+        }
+        return Math.log(physics.density(Math.exp(lnP), T, X[k], C[k], O[k], lnRho[k]));
+    };
     const states = new Array(N), known = new Float64Array(2 * N).fill(NaN);
     let photosphere = null, photosphereAt = [NaN, NaN];
     const residual = (y, F, base) => {
         const cells = base ? states : states.slice();
         for (let k = 0; k < N; k++) if (y[nv * k] !== known[2 * k] || y[nv * k + 1] !== known[2 * k + 1]) {
-            const state = cellState(physics, Math.exp(y[nv * k]), Math.exp(y[nv * k + 1]), X[k], C[k], O[k]);
-            if (base) states[k] = state, known[2 * k] = y[nv * k], known[2 * k + 1] = y[nv * k + 1];
-            else cells[k] = state;
+            const T = Math.exp(y[nv * k + 1]), x = byPressure[k] ? densityAt(k, y[nv * k], T) : y[nv * k];
+            const state = cellState(physics, Math.exp(x), T, X[k], C[k], O[k]);
+            if (base) {
+                states[k] = state, known[2 * k] = y[nv * k], known[2 * k + 1] = y[nv * k + 1];
+                if (Number.isFinite(x) && Number.isFinite(state.chiRho)) lnRho[k] = x, chi[k] = state.chiRho;
+            } else cells[k] = state;
         }
         for (let k = 0; k < N; k++) {
             const o = nv * k, r = Math.exp(y[o + 2]), L = y[o + 3] * Lscale, cell = cells[k], lnP = Math.log(cell.P);
             const grav = !previous ? 0 : previous.lnT ? -cell.cP * cell.T * (y[o + 1] - previous.lnT[k] - cell.gradAd * (lnP - previous.lnP[k])) / dt
-                : -(cell.u - previous.u[k] + (cell.P + previous.P[k]) / 2 * (1 / cell.rho - 1 / previous.rho[k])) / dt;
+                : -(cell.u - previous.u[k] + work(cell.P, cell.rho, previous.P[k], previous.rho[k])) / dt;
             F[o] = 3 * y[o + 2] - Math.log((k > 0 ? Math.exp(3 * y[o - 2]) : 0) + 3 * dm[k] / (4 * Math.PI * cell.rho));
             F[o + 1] = (L - (k > 0 ? y[o - 1] * Lscale : 0) - dm[k] * (cell.eps + grav)) / Lscale;
             if (k < N - 1) {
@@ -92,7 +132,7 @@ export const solve = (model, { previous = null, dt = 0, ...options } = {}) => {
         damped: i => i % nv !== 3 // only the logs: L enters the equations linearly, and moves by much where a burning shell passes
     });
     for (let k = 0; k < N; k++) {
-        model.lnRho[k] = y[nv * k], model.lnT[k] = y[nv * k + 1];
+        model.lnRho[k] = byPressure[k] ? Math.log(states[k].rho) : y[nv * k], model.lnT[k] = y[nv * k + 1];
         model.lnR[k + 1] = y[nv * k + 2], model.L[k + 1] = y[nv * k + 3] * Lscale;
     }
     return result;
@@ -158,8 +198,8 @@ export const describe = model => {
     const states = Array.from(dm, (_, k) => cellState(physics, Math.exp(lnRho[k]), Math.exp(lnT[k]), X[k], C[k], O[k]));
     const cell = states.map((s, k) => ({
         q: (inside[k] + dm[k] / 2) / M, r: Math.cbrt((Math.exp(3 * lnR[k]) + Math.exp(3 * lnR[k + 1])) / 2) / R,
-        X: X[k], Y: 1 - X[k] - Z - C[k] - O[k], C: C[k], O: O[k], rho: s.rho, T: s.T, P: s.P, beta: s.beta, mu: s.mu, eta: s.eta, ne: s.ne, theta: s.theta,
-        ionized: s.ionized ?? 1, gradAd: s.gradAd, kappa: s.kappa, pp: s.pp, ppRelease: s.ppRelease, cno: s.cno, alpha: s.alpha, carbon: s.carbon, neutrino: s.neutrino
+        X: X[k], Y: 1 - X[k] - Z - C[k] - O[k], C: C[k], O: O[k], rho: s.rho, T: s.T, P: s.P, beta: s.beta, mu: s.state.mu, eta: s.state.eta, ne: s.state.ne,
+        theta: s.state.theta, ionized: s.state.ionized ?? 1, gradAd: s.gradAd, kappa: s.kappa, ...s.burn
     }));
     const face = [];
     for (let k = 1; k <= N; k++) {
