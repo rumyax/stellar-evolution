@@ -1,7 +1,10 @@
-// The Lagrangian mesh: cells k = 0..N−1 of mass dm[k] between faces k and k + 1, face 0 at the center and face N at the photosphere.
-// A model keeps ln ρ, ln T and the hydrogen fraction X of its cells and ln r and L of its faces (lnR[0] = −∞, L[0] = 0). Near the surface the cells hold
-// some 10⁻¹² of the mass, so masses are summed from both ends, and positions are told by s = ln(m_inside / m_above), which spreads
-// out the center and the surface alike.
+import { G } from './constants.js';
+
+// The mesh: cells k = 0..N−1 of mass dm[k] between faces k and k + 1, face 0 at the center and face N at the photosphere. It is
+// Lagrangian, each cell keeps its matter, except above the burning shells of an asymptotic giant and of what becomes of it, where
+// it floats (see regrid). A model keeps ln ρ, ln T and the hydrogen fraction X of its cells and ln r and L of its faces (lnR[0] =
+// −∞, L[0] = 0). Near the surface the cells hold some 10⁻¹² of the mass, so masses are summed from both ends, and positions are
+// told by s = ln(m_inside / m_above), which spreads out the center and the surface alike.
 
 export const faceMasses = (dm, M) => {
     const N = dm.length, inside = new Float64Array(N + 1), above = new Float64Array(N + 1), m = new Float64Array(N + 1);
@@ -133,14 +136,11 @@ export const remesh = (model, wanted) => {
     return { M, physics, dm: newDm, lnRho: newLnRho, lnT: newLnT, lnR: newLnR, L: newL, X: remap(X), C: remap(C), O: remap(O) };
 };
 
-// The mesh adjusted in place of being drawn anew, as MESA does: a cell whose weight (as in remesh, and by ln κ) exceeds twice its share of
-// `cells` is split in up to four of equal mass, and two neighbors that together weigh less than half a share merge, none of the
-// cells below the mass `from` (g); `changed` counts the splits and merges. Every
-// other cell keeps its values to the last bit, so the heat a shell gives off (ε_grav) sees no change of state where there was
-// none. Split cells keep the composition of their parent, their ρ and T run linearly in mass between the neighbors, r³ and L
-// linearly in mass across the parent; a merged cell gets the density of its volume, and the mean T and composition by mass.
-export const refine = (model, cells, { merge = true, from = 0 } = {}) => {
-    const { M, physics, dm, lnRho, lnT, lnR, L, X, C, O } = model, N = dm.length, { inside, above } = faceMasses(dm, M);
+// The weight of each cell in the mesh: how much ln P, ln T, ln ρ, X, C + O, r / R, m / M, L / L_surface and ln κ vary across it,
+// each counted over the whole star as one (the composition only once it varies). With it come ln P of the cells and the
+// photosphere
+const weigh = model => {
+    const { M, physics, dm, lnRho, lnT, lnR, L, X, C, O } = model, N = dm.length, { inside } = faceMasses(dm, M);
     const R = Math.exp(lnR[N]), Ls = L[N], ph = physics.photosphere(M, R, Ls, X[N - 1]);
     const lnP = Float64Array.from(dm, (_, k) => Math.log(physics.pressure(Math.exp(lnRho[k]), Math.exp(lnT[k]), X[k], C[k], O[k])));
     const metals = Float64Array.from(C, (x, k) => x + O[k]);
@@ -160,16 +160,28 @@ export const refine = (model, cells, { merge = true, from = 0 } = {}) => {
     const totals = criteria.map(f => f.reduce((sum, x, k) => k ? sum + Math.abs(x - f[k - 1]) : 0, 0));
     for (const i of [4, 3]) if (totals[i] < 1e-4) criteria.splice(i, 1), totals.splice(i, 1);
     const weights = Float64Array.from(dm, (_, k) => criteria.reduce((sum, f, i) => sum + Math.abs(f[k + 1] - f[k]) / totals[i], 0));
+    return { weights, lnP, ph };
+};
+
+// The mesh adjusted in place of being drawn anew, as MESA does: a cell whose weight (as in remesh, and by ln κ) exceeds twice its
+// share of `cells` is split in up to four of equal mass, and two neighbors that together weigh less than half a share merge, but
+// for the cells below the mass `from` (g) and those from cell `upTo` up; `changed` counts the splits and merges, and the trend of
+// the model, if given, goes along (see carried). Every other cell keeps its values to the last bit, so the heat a shell gives off
+// (ε_grav) sees no change of state where there was none. Split cells keep the composition of their parent, their ρ and T run
+// linearly in mass between the neighbors, r³ and L linearly in mass across the parent; a merged cell gets the density of its
+// volume, and the mean T and composition by mass.
+export const refine = (model, cells, { merge = true, from = 0, upTo = Infinity, trend = null } = {}) => {
+    const { M, physics, dm, lnRho, lnT, lnR, L, X, C, O } = model, N = dm.length, { inside, above } = faceMasses(dm, M), { weights } = weigh(model);
     const share = weights.reduce((a, b) => a + b, 0) / cells, r3 = Float64Array.from(lnR, x => Math.exp(3 * x));
-    const out = { dm: [], lnRho: [], lnT: [], X: [], C: [], O: [], r3: [0], L: [0] };
+    const out = { dm: [], lnRho: [], lnT: [], X: [], C: [], O: [], r3: [0], L: [0] }, parents = [];
     let changed = 0;
     for (let k = 0; k < N; k++) {
         const s = Math.log((inside[k] + dm[k] / 2) / (above[k + 1] + dm[k] / 2));
-        const held = inside[k] < from;
-        if (merge && !held && k + 1 < N && weights[k] + weights[k + 1] < 0.5 * share && Math.abs(s) < 30) {
+        const held = inside[k] < from || k >= upTo;
+        if (merge && !held && k + 1 < Math.min(N, upTo) && weights[k] + weights[k + 1] < 0.5 * share && Math.abs(s) < 30) {
             const mass = dm[k] + dm[k + 1], volume = 4 * Math.PI / 3 * (r3[k + 2] - r3[k]), mix = V => (V[k] * dm[k] + V[k + 1] * dm[k + 1]) / mass;
             out.dm.push(mass), out.lnRho.push(Math.log(mass / volume)), out.lnT.push(Math.log((Math.exp(lnT[k]) * dm[k] + Math.exp(lnT[k + 1]) * dm[k + 1]) / mass));
-            out.X.push(mix(X)), out.C.push(mix(C)), out.O.push(mix(O)), out.r3.push(r3[k + 2]), out.L.push(L[k + 2]);
+            out.X.push(mix(X)), out.C.push(mix(C)), out.O.push(mix(O)), out.r3.push(r3[k + 2]), out.L.push(L[k + 2]), parents.push([k, k + 1, 1]);
             k++, changed++;
             continue;
         }
@@ -190,14 +202,119 @@ export const refine = (model, cells, { merge = true, from = 0 } = {}) => {
                 rho = lnRho[lo] + w * (lnRho[hi] - lnRho[lo]), T = lnT[lo] + w * (lnT[hi] - lnT[lo]);
             }
             out.dm.push(dm[k] / parts), out.lnRho.push(rho), out.lnT.push(T), out.X.push(X[k]), out.C.push(C[k]), out.O.push(O[k]);
-            out.r3.push(r3[k] + f1 * (r3[k + 1] - r3[k])), out.L.push(L[k] + f1 * (L[k + 1] - L[k]));
+            out.r3.push(r3[k] + f1 * (r3[k + 1] - r3[k])), out.L.push(L[k] + f1 * (L[k + 1] - L[k])), parents.push([k, k, f1]);
         }
     }
     const n = out.dm.length, lnRout = Float64Array.from(out.r3, x => Math.log(x) / 3);
     lnRout[n] = lnR[N]; // the photosphere exactly
-    if (!changed) return { ...model, changed };
-    return { M, physics, dm: Float64Array.from(out.dm), lnRho: Float64Array.from(out.lnRho), lnT: Float64Array.from(out.lnT), lnR: lnRout,
+    if (!changed) return { ...model, changed, trend };
+    return { trend: carried(trend, parents), M, physics, dm: Float64Array.from(out.dm), lnRho: Float64Array.from(out.lnRho), lnT: Float64Array.from(out.lnT), lnR: lnRout,
         L: Float64Array.from(out.L), X: Float64Array.from(out.X), C: Float64Array.from(out.C), O: Float64Array.from(out.O), changed };
+};
+
+// The trend of a model, what the variables of its cells and faces changed by over its last step, on a mesh made of its own.
+// `parents` tells of each new cell its first and its last old cell, and how far through the last one its outer face lies
+const carried = (trend, parents) => trend && {
+    cells: parents.length, dt: trend.dt,
+    ...Object.fromEntries(['lnRho', 'lnT', 'lnDm'].filter(key => trend[key]).map(key => [key, Float64Array.from(parents, ([a, b]) => (trend[key][a] + trend[key][b]) / 2)])),
+    ...Object.fromEntries(['lnR', 'L'].map(key => [key, Float64Array.from({ length: parents.length + 1 }, (_, i) => {
+        if (i === 0) return trend[key][0];
+        const [, b, f] = parents[i - 1];
+        return f === 1 ? trend[key][b + 1] : (1 - f) * trend[key][b] + f * trend[key][b + 1];
+    })]))
+};
+
+// How much ln P falls across cell k: its weight on the area of its faces, over its pressure
+export const fallAcross = ({ m, dm, lnR, lnP }, k) => G * m[k + 1] * dm[k] / (4 * Math.PI * Math.exp(2 * (lnR[k] + lnR[k + 1]) + lnP[k]));
+
+// The floating mesh. Between the burning shells of a luminous giant and its swollen envelope lies a cliff: over a millionth of
+// the mass of the star, ρ falls by orders of magnitude. It stands still, but the matter goes through it, and Lagrangian cells
+// would have to fall down it one after the other, each a hundredfold in ρ, which no Newton iteration follows but in steps of
+// days. So past the burning of helium the mesh floats above the shells: its cells there hold not a fixed mass but a fixed share
+// of the fall of ln P, in which the cliff is no steeper than the rest; their masses come out of the equations, and the matter
+// flows through them (see star.solve). The idea is Eggleton's (1971), whose mesh floats through the whole star; here it does only
+// where the flow blurs nothing that matters (see evolution.floatingFrom). This is the start of a step on it: the model with its
+// cells from cell `from` up split and merged by their weights, as in refine, but along ln P, their masses by hydrostatic
+// equilibrium; the trend that goes with them; and what ln P falls by across each, its share. Nothing here has to be exact: it is
+// a first guess, and the heat the matter gives off is told from the model before, on its own mesh
+export const regrid = (model, cells, from, trend) => {
+    const { M, physics, dm, lnRho, lnT, lnR, L, X, C, O } = model, N = dm.length, { m } = faceMasses(dm, M), { below, above } = bothEnds(dm, from), { weights, lnP, ph } = weigh(model);
+    const share = weights.reduce((a, b) => a + b, 0) / cells, fall = Float64Array.from(dm, (_, k) => k < from - 1 ? 0 : fallAcross({ m, dm, lnR, lnP }, k));
+    // the new cells: their parents, as in carried; what ln P falls by across each; and how far beyond the center of the first
+    // parent, in that fall, its center lies
+    const parents = Array.from({ length: from }, (_, k) => [k, k, 1]), shares = new Array(from).fill(0), beyond = new Array(from).fill(0);
+    for (let k = from; k < N; k++) {
+        if (k + 1 < N && weights[k] + weights[k + 1] < 0.5 * share) {
+            parents.push([k, k + 1, 1]), shares.push(fall[k] + fall[k + 1]), beyond.push(fall[k + 1] / 2);
+            k++;
+            continue;
+        }
+        // no cell below 10⁻⁹ of the mass on either side of it: smaller ones would be lost in the rounding of the masses
+        const parts = weights[k] > 2 * share && dm[k] > 1e-9 * Math.min(below[k + 1], above[k]) && parents.length + (N - k) < 4 * cells ? Math.min(4, Math.ceil(weights[k] / share)) : 1;
+        for (let j = 0; j < parts; j++) parents.push([k, k, (j + 1) / parts]), shares.push(fall[k] / parts), beyond.push(((j + 0.5) / parts - 0.5) * fall[k]);
+    }
+    const whole = parents.map(([a, b, f], i) => a === b && f === 1 && (i === 0 || parents[i - 1][0] !== a)); // an old cell as it was
+    if (whole.every(Boolean)) return { model, trend, shares };
+    const n = parents.length, out = { M, physics, ...Object.fromEntries(['dm', 'lnRho', 'lnT', 'X', 'C', 'O'].map(key => [key, Float64Array.from(parents, ([a]) => model[key][a])])) };
+    for (const key of ['lnR', 'L']) out[key] = Float64Array.from({ length: n + 1 }, (_, i) => {
+        if (i === 0) return model[key][0];
+        const [, b, f] = parents[i - 1];
+        return f === 1 ? model[key][b + 1] : (1 - f) * model[key][b] + f * model[key][b + 1];
+    });
+    for (let i = from, first = from; i < n; i++) if (!whole[i]) {
+        const [a, b, f] = parents[i], x = beyond[i], other = x < 0 ? a - 1 : a + 1; // ln T linear in ln P between the centers of the old cells
+        const w = Math.abs(x) / (other === N ? fall[a] / 2 : (fall[a] + fall[other]) / 2), P = lnP[a] + w * ((other === N ? Math.log(ph.P) : lnP[other]) - lnP[a]);
+        out.lnT[i] = lnT[a] + w * ((other === N ? Math.log(ph.T) : lnT[other]) - lnT[a]);
+        out.lnRho[i] = Math.log(physics.density(Math.exp(P), Math.exp(out.lnT[i]), X[a], C[a], O[a], lnRho[a]));
+        if (a !== b) out.dm[i] = dm[a] + dm[b];
+        else { // equal falls of ln P take masses ∝ r⁴P, those of a cell together its own
+            if (parents[i - 1][0] !== a) first = i;
+            out.dm[i] = Math.exp(2 * (out.lnR[i] + out.lnR[i + 1]) + P);
+            if (f === 1) {
+                const sum = out.dm.subarray(first, i + 1).reduce((x, y) => x + y, 0);
+                for (let j = first; j <= i; j++) out.dm[j] *= dm[a] / sum;
+            }
+        }
+    }
+    return { model: out, trend: carried(trend, parents), shares };
+};
+
+// The masses (g) between the face `from` and every face above it, and above every face, each summed from its own end: at the cliff
+// the cells hold 10⁻⁸ of the envelope and less, and as differences of the masses above them they would have no digits left
+export const bothEnds = (dm, from) => {
+    const N = dm.length, below = new Float64Array(N + 1), above = new Float64Array(N + 1);
+    for (let k = from; k < N; k++) below[k + 1] = below[k] + dm[k];
+    for (let k = N - 1; k >= from; k--) above[k] = above[k + 1] + dm[k];
+    return { below, above };
+};
+
+// What the matter now in a cell brings along from the cells it was in before, of the masses dm, from cell `from` up; `lost` went
+// from the surface since. The function it returns sums value(j), the mean of a quantity a gram in old cell j, over the matter of
+// cell k, of some `mass`, of a mesh with the masses `below` and `above` its faces (see bothEnds), the cell shifted outward by the
+// mass `shift`. With `smooth`, the quantity runs within an old cell as the parabola with its mean and, on its faces, the values
+// between its own and its neighbors', so that the sum has no kinks as the cell floats over the old ones; without, it is even
+export const gatherer = (dm, from, lost, smooth) => {
+    const last = dm.length - 1, old = bothEnds(dm, from), fromBelow = old.below.map(x => -x), found = []; // found: the old cell where the bottom of each cell lay
+    const between = (j, a, b) => (dm[j + 1] * a + dm[j] * b) / (dm[j] + dm[j + 1]); // on the face of old cells j and j + 1
+    return (k, { below, above }, mass, value, shift = 0) => {
+        // both ways of counting fall outward
+        const deep = below[k + 1] < above[k + 1], faces = deep ? fromBelow : old.above, bottom = (deep ? -below[k] : above[k] + lost) - shift, top = bottom - mass;
+        let j = Math.min(found[k] ?? k, last), sum = 0;
+        while (j > from && faces[j] < bottom) j--;
+        while (j < last && faces[j + 1] >= bottom) j++;
+        found[k] = j;
+        for (;; j++) {
+            const size = dm[j], end = j === last || top >= faces[j + 1], mean = value(j);
+            const t0 = Math.max(0, (faces[j] - bottom) / size), t1 = end ? Math.min(1, (faces[j] - top) / size) : 1; // the part of the old cell, from its bottom up
+            if (!smooth || t0 === 0 && t1 === 1) sum += (t1 - t0) * size * mean;
+            else {
+                const left = j > from ? between(j - 1, value(j - 1), mean) : mean, right = j < last ? between(j, mean, value(j + 1)) : mean, bend = 6 * mean - 3 * (left + right);
+                const upTo = t => t * (left + t * ((right - left + bend) / 2 - t * bend / 3));
+                sum += (upTo(t1) - upTo(t0)) * size;
+            }
+            if (end) return sum;
+        }
+    };
 };
 
 // The model with the mass dM (g) blown off its envelope, every cell above the mass m0 (g, from the center) losing the same share

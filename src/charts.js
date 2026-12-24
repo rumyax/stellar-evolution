@@ -56,9 +56,14 @@ export const chart = ({ width = 560, height = 360, x, y, series = [], bands = []
     out.push('</g>');
     for (const s of series.filter(s => s.dots)) for (const [px, py] of s.points)
         out.push(`<circle class="dot ${slotClass(s.slot)}" cx="${round(X(px))}" cy="${round(Y(py))}" r="${s.slot === 'ref' ? 3 : 4}"/>`);
+    const placed = [];
     for (const l of labels) {
-        if (l.leader) out.push(`<line class="leader" x1="${round(X(l.leader[0]))}" y1="${round(Y(l.leader[1]))}" x2="${round(X(l.x) + (l.dx ?? 0))}" y2="${round(Y(l.y) + (l.dy ?? 0))}"/>`);
-        out.push(`<text class="${l.kind ?? 'direct'}" x="${round(X(l.x) + (l.dx ?? 0))}" y="${round(Y(l.y) + (l.dy ?? 0))}" text-anchor="${l.anchor ?? 'start'}">${escape(l.text)}</text>`);
+        // a label that would cover another moves down
+        const at = [X(l.x) + (l.dx ?? 0), Y(l.y) + (l.dy ?? 0)];
+        for (const [px, py] of placed.sort((a, b) => a[1] - b[1])) if (Math.abs(px - at[0]) < 40 && Math.abs(py - at[1]) < 14) at[1] = py + 14;
+        placed.push(at);
+        if (l.leader) out.push(`<line class="leader" x1="${round(X(l.leader[0]))}" y1="${round(Y(l.leader[1]))}" x2="${round(at[0])}" y2="${round(at[1])}"/>`);
+        out.push(`<text class="${l.kind ?? 'direct'}" x="${round(at[0])}" y="${round(at[1])}" text-anchor="${l.anchor ?? 'start'}">${escape(l.text)}</text>`);
     }
     let data = '';
     if (hover) {

@@ -10,26 +10,25 @@ held five of the cores.
 | `npm run checks` | the checks of the solvers, the microphysics, static stars, an evolution, the Sun and the hard moments of a life | 70 s on 4 threads |
 | `npm run polytropes` | the solvers on polytropes, with their orders of convergence | seconds |
 | `npm run zams` | 43 stars of 0.3–30 Msun, 800 cells | 32 s |
-| `npm run sun` | the calibration (3 iterations of 3 stars at once), then the Sun to a white dwarf of 10⁻³ L☉ | 1.5 min, then about an hour |
+| `npm run sun` | the calibration (3 iterations of 3 stars at once), then the Sun to a white dwarf of 10⁻³ L☉ | 1.5 min, then 41 min |
 | `npm run tracks` with `tracks.until: "hydrogen"` | main-sequence tracks | under a minute a track on one thread |
 | `npm run tracks` with `"helium"`, `"agb"` | to the helium flash or the end of helium burning; to the tip of the AGB or carbon ignition | 21 and 32 min for 1 Msun on one thread |
-| `npm run tracks` with `"dwarf"` (`config.json`) | to white dwarfs of 10⁻³ L☉ or carbon ignition, 13 masses | 52 min for 1 Msun, 4–5 min for 10 and 15 Msun; 1.5–2.5 Msun crawl past the AGB for as long as they are let ([roadmap.md](roadmap.md)) |
+| `npm run tracks` with `"dwarf"` (`config.json`) | to white dwarfs of 10⁻³ L☉ or carbon ignition, 13 masses | 40–60 min each for 1–3 Msun, 27 and 42 min for 4 and 5 Msun, 4 min for 10 and 15 Msun; 7 Msun crawls through the end of its superwind for hours (`--max-hours`) |
 | `npm run compare -- runs/<a> runs/<b>` | runs side by side: how and when each star ended, the mass it left, its crossing, late flash and cooling, its steps | seconds |
 | `node src/tracks-report.js runs/<run>-tracks` | the page of a run of tracks again from its files, ended or under way | seconds |
 | `node src/sun-report.js runs/<run>-sun` | the same for the Sun | a second |
 | `npm run picture -- runs/<run>-tracks` (or `-sun`) | the HR diagram in the colors of the stars (`hr.svg`), or the life of the Sun (`life.svg`) | seconds |
 
-A low-mass track to its AGB tip takes 6000–9500 steps of 0.2–0.5 s: some 3400 to the flash, ~2000 for the flash and its
-subflashes, the rest on the AGB. On to a white dwarf the Sun takes 8400 steps, 1 Msun 8900–9600 and 1.2 Msun 13 300. 1.5, 2 and
-2.5 Msun reach the tip of the AGB in 10 000–14 000 steps, leave it, and then crawl at steps of an hour to a month. The first run
-builds `data/electrons.bin` (3 s, not in the repository).
+1–1.5 Msun take 5000–5600 steps of 0.2–0.5 s to the asymptotic giant branch (some 3400 to the flash, ~2000 for the flash and its
+subflashes), 500–2300 on it and 1200–2800 from there to a white dwarf; 2–3 Msun, which ignite helium quietly, 700–900, some 7400
+and 1300–1400. The first run builds `data/electrons.bin` (3 s, not in the repository).
 
 Any file of the same shape as `config.json` can be passed: `npm run tracks -- other.json`. To try something quickly, copy
 `config.json` with fewer masses, `"until": "hydrogen"` or `"helium"`, or fewer `"threads"`.
 
 ## Memory and threads
 
-A worker thread holds about 100 MB, so eight tracks fit beside a desktop into 7.5 GB. `tracks.threads` limits them (default: all
+A worker thread holds 100–160 MB, so eight tracks fit beside a desktop into 7.5 GB. `tracks.threads` limits them (default: all
 cores), `--threads` for one time.
 
 ## Long runs: look, stop, carry on
@@ -56,11 +55,11 @@ of its stars and `report.html`; file by file in [architecture.md](architecture.m
 ## Checks
 
 `npm run checks` runs all of them side by side, `npm run checks -- eos sun` the groups named: `solvers`, `eos`, `physics`, `star`,
-`heat` (of a shell squeezed in one step), `evolution`, `files` (a run killed and carried on), `sun`, `reading` (how the reports
-read a track) and the hard moments of a life of 1 Msun, each from a state saved shortly before it (`data/benches/`). A check
-passes within its bound, which is what the code reached when the check was written, with some room: a failure means that something
-has changed, for better or worse. Run them after any change of the code; when a change improves something for good, move the
-bound.
+`mesh` (the floating one), `heat` (of a shell squeezed in one step), `evolution`, `files` (a run killed and carried on), `sun`,
+`reading` (how the reports read a track) and the hard moments of the lives of 1, 2.5 and 5 Msun, each from a state saved shortly
+before it (`data/benches/`). A check passes within its bound, which is what the code reached when the check was written, with some
+room: a failure means that something has changed, for better or worse. Run them after any change of the code; when a change
+improves something for good, move the bound.
 
 ## Recipes
 

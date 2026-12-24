@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readSun, readTracks } from './runs.js';
+import { coolingStart } from './tracks-report.js';
 
 // The stars of a run in one picture, drawn in the color each would show to the eye, that of a black body of its temperature:
 // `node src/picture.js runs/<run>-tracks` draws the HR diagram of the tracks (hr.svg in the folder of the run), and of a -sun run the
@@ -31,22 +32,24 @@ const superscript = l => `10${[...String(l)].map(c => c === '-' ? '⁻' : '⁰¹
 const canvas = (width, height, m) => {
     const out = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="system-ui, 'Segoe UI', Helvetica, Arial, sans-serif">`,
         `<rect width="${width}" height="${height}" fill="${ink.page}"/>`, `<clipPath id="plot"><rect x="${m.left}" y="${m.top}" width="${width - m.left - m.right}" height="${height - m.top - m.bottom}"/></clipPath>`];
-    const text = (x, y, s, { size = 22, fill = ink.muted, anchor = 'middle', rotate = null } = {}) =>
-        out.push(`<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${size}" fill="${fill}" text-anchor="${anchor}"${rotate === null ? '' : ` transform="rotate(${rotate.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})"`}>${s}</text>`);
+    // halo: a rim in the color of the page, for text over lines
+    const text = (x, y, s, { size = 22, fill = ink.muted, anchor = 'middle', rotate = null, halo = false } = {}) =>
+        out.push(`<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-size="${size}" fill="${fill}" text-anchor="${anchor}"${halo ? ` stroke="${ink.page}" stroke-width="7" stroke-linejoin="round" paint-order="stroke"` : ''}${rotate === null ? '' : ` transform="rotate(${rotate.toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})"`}>${s}</text>`);
     const line = (x1, y1, x2, y2, stroke, more = '') => out.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="2"${more}/>`);
     return { out, text, line, done: () => [...out, '</svg>'].join('\n') };
 };
 
 const diagram = tracks => {
     const width = 1600, height = 1120, m = { left: 118, right: 40, top: 40, bottom: 92 }, { out, text, line, done } = canvas(width, height, m);
-    const [t0, t1] = [Math.log10(220000), Math.log10(2300)], [l0, l1] = [-3.4, 5.55]; // log Teff from left to right, log L upward
+    const all = tracks.flatMap(t => t.history), hot = Math.max(2.2e5, 1.06 * all.reduce((T, h) => Math.max(T, h.Teff), 0));
+    const [t0, t1] = [Math.log10(hot), Math.log10(2300)], [l0, l1] = [-3.4, 5.55]; // log Teff from left to right, log L upward
     const X = T => m.left + (Math.log10(T) - t0) / (t1 - t0) * (width - m.left - m.right), Y = L => height - m.bottom - (Math.log10(L) - l0) / (l1 - l0) * (height - m.top - m.bottom);
     // lines of one radius, L = R² (Teff / 5772 K)⁴
     out.push('<g clip-path="url(#plot)">');
-    for (const R of [0.001, 0.01, 0.1, 1, 10, 100, 1000]) line(X(220000), Y(R * R * (220000 / 5772) ** 4), X(2300), Y(R * R * (2300 / 5772) ** 4), ink.faint);
+    for (const R of [0.001, 0.01, 0.1, 1, 10, 100, 1000]) line(X(hot), Y(R * R * (hot / 5772) ** 4), X(2300), Y(R * R * (2300 / 5772) ** 4), ink.faint);
     out.push('</g>');
     const slope = Math.atan2(Y(1) - Y(1e4), X(5772) - X(57720)) * 180 / Math.PI;
-    for (const [R, L] of [[0.01, 0.0015], [0.1, 0.0035], [1, 0.14], [10, 9], [100, 720], [1000, 4.2e4]]) text(X(5772 * (L / (R * R)) ** 0.25), Y(L) - 9, `${R} R☉`, { size: 18, fill: ink.line, rotate: slope });
+    for (const [R, L] of [[0.01, 2.5], [0.1, 0.0035], [1, 0.14], [10, 9], [100, 720], [1000, 4.2e4]]) text(X(5772 * (L / (R * R)) ** 0.25), Y(L) - 9, `${R} R☉`, { size: 18, fill: ink.line, rotate: slope });
     // the tracks: runs of records of about one color joined into one line
     out.push('<g clip-path="url(#plot)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4">');
     for (const { history } of [...tracks].sort((a, b) => b.M - a.M)) {
@@ -66,7 +69,7 @@ const diagram = tracks => {
     const heaviest = Math.max(...tracks.map(t => t.M));
     for (const { M, history: [h] } of tracks) {
         out.push(`<circle cx="${X(h.Teff).toFixed(1)}" cy="${Y(h.L).toFixed(1)}" r="5" fill="${color(h.Teff)}" stroke="${ink.page}" stroke-width="2"/>`);
-        if (![0.9, 1.2].includes(M)) text(X(h.Teff) - 13, Y(h.L) + (M === 10 ? -4 : 22), M === heaviest ? `${M} M☉` : String(M), { size: 20, fill: ink.text, anchor: 'end' });
+        if (![0.9, 1.2].includes(M)) text(X(h.Teff) - 13, Y(h.L) + (M === 10 ? -4 : 22), M === heaviest ? `${M} M☉` : String(M), { size: 20, fill: ink.text, anchor: 'end', halo: true });
     }
     out.push(`<circle cx="${X(5772).toFixed(1)}" cy="${Y(1).toFixed(1)}" r="8" fill="none" stroke="#ffffff" stroke-width="2"/><circle cx="${X(5772).toFixed(1)}" cy="${Y(1).toFixed(1)}" r="1.8" fill="#ffffff"/>`);
     // the axes and the names of the regions
@@ -75,8 +78,9 @@ const diagram = tracks => {
     out.push(`<path d="M${m.left} ${m.top}V${height - m.bottom}H${width - m.right}" fill="none" stroke="${ink.line}" stroke-width="2"/>`);
     text((m.left + width - m.right) / 2, height - 18, 'Effective temperature, K', { size: 24, fill: ink.text });
     text(36, (m.top + height - m.bottom) / 2, 'Luminosity, L☉', { size: 24, fill: ink.text, rotate: -90 });
-    for (const [T, L, label, anchor] of [[13500, 22, 'main sequence', 'end'], [2420, 1.9e5, 'red supergiants', 'end'], [2330, 5e3, 'AGB', 'end'], [3420, 38, 'red giants', 'start'], [60000, 2.3e4, 'nuclei of planetary nebulae', 'middle'], [40000, 0.06, 'white dwarfs', 'end']])
-        text(X(T), Y(L), label, { size: 24, fill: ink.strong, anchor });
+    const nuclei = all.reduce((L, h) => h.Teff > 3.5e4 && h.Teff < 1.1e5 ? Math.max(L, h.L) : L, 1.6e4); // their name goes above their tracks
+    for (const [T, L, label, anchor] of [[13500, 22, 'main sequence', 'end'], [2420, 1.9e5, 'red supergiants', 'end'], [2330, 5e3, 'AGB', 'end'], [3420, 38, 'red giants', 'start'], [62000, 1.45 * nuclei, 'nuclei of planetary nebulae', 'middle'], [40000, 0.06, 'white dwarfs', 'end']])
+        text(X(T), Y(L), label, { size: 24, fill: ink.strong, anchor, halo: true });
     return done();
 };
 
@@ -109,10 +113,11 @@ const life = history => {
     out.push(`<circle cx="${X(now.age).toFixed(1)}" cy="${Y(now.R).toFixed(1)}" r="7" fill="none" stroke="#ffffff" stroke-width="2.4"/>`);
     text(X(now.age) + 2, Y(now.R) - 18, 'today', { size: 20, fill: ink.strong });
     text(xsOf.flash - 12, Y(150), 'helium flash', { size: 20, fill: ink.strong, anchor: 'end' });
-    text(after(3.2e3), Y(4), 'nucleus of a planetary nebula', { size: 20, fill: ink.strong, anchor: 'start' });
+    text(X(history.findLast(h => h.age > leave && h.R > 3).age) + 16, Y(4), 'nucleus of a planetary nebula', { size: 20, fill: ink.strong, anchor: 'start' });
     text(after(3e6), Y(0.035), 'white dwarf', { size: 20, fill: ink.strong, anchor: 'start' });
-    const loop = history.filter(h => h.age > leave + 700 && h.age < leave + 3000).reduce((best, h) => h.R > best.R ? h : best, { R: 0 }); // back to a giant for a while
-    if (loop.R > 20) text(X(loop.age) + 14, Y(loop.R) - 4, 'a last helium flash: a giant again', { size: 20, fill: ink.strong, anchor: 'start' });
+    // a late helium flash, if there was one, made it a giant again for a while
+    const { reborn } = coolingStart(history.filter(h => h.phase === 'post-AGB' || h.phase === 'white dwarf'));
+    if (reborn) text(X(reborn.age) + 14, Y(reborn.R) - 4, 'a last helium flash: a giant again', { size: 20, fill: ink.strong, anchor: 'start' });
     return done();
 };
 

@@ -71,10 +71,10 @@ export const keeper = (dir, name, M) => {
         write(state, { ...now, seconds: seconds() });
     };
     const onProfile = p => write(file(p.last ? (name ? `end${name}.json` : 'profile-end.json') : `profile${name}-${+(p.age / 1e9).toFixed(3)}.json`), p);
-    const finish = ({ reason, error, steps, failures, continued, history: records, restart, state: last }) => {
+    const finish = ({ reason, error, steps, failures, history: records, restart, state: last }) => {
         if (!error) onKeep(last, records);
         if (restart) write(file(`restart${name}.json`), restart);
-        const brief = { M, reason, error, steps, failures, continued, seconds: seconds() };
+        const brief = { M, reason, error, steps, failures, seconds: seconds() };
         write(track, brief);
         return { ...brief, last: records?.at(-1) };
     };
@@ -86,8 +86,8 @@ const readStar = (dir, name) => {
     const history = join(dir, `history${name}.jsonl`), track = join(dir, `track${name}.json`), state = join(dir, `state${name}.json`);
     if (existsSync(track)) { const t = read(track); return { ...t, history: t.history ?? (existsSync(history) ? readHistory(history) : []) }; }
     if (!existsSync(state)) return null;
-    const { steps, failures, continued, seconds } = read(state);
-    return { reason: 'under way', steps, failures, continued, seconds, history: readHistory(history, steps + 1) };
+    const { steps, failures, seconds } = read(state);
+    return { reason: 'under way', steps, failures, seconds, history: readHistory(history, steps + 1) };
 };
 
 // the tracks of a run by mass (runs made before the stars wrote their own files have them all in tracks.json)

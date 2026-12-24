@@ -11,6 +11,7 @@ outputs. These pages are the engineering notebook behind it: how the code works,
 | [running.md](running.md) | Running, timing, memory; carrying a run on, looking into a failure, drawing reports again, comparing runs |
 | [limits.md](limits.md) | Every known limit: what it costs the model, what lifting it would take, whether it can wait; where the model and others disagree, and why |
 | [roadmap.md](roadmap.md) | Open problems with what is known about them, and the next stages |
+| [references.md](references.md) | The works to check the model against at every step, stage by stage: what each gives to compare with, and where the model stands against them |
 
 ## Getting started
 

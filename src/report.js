@@ -194,6 +194,7 @@ svg { width: 100%; height: auto; display: block; touch-action: none; } svg:focus
 .line.ref { stroke: var(--muted); } .line.s1 { stroke: var(--s1); } .line.s2 { stroke: var(--s2); } .line.s3 { stroke: var(--s3); } .line.s4 { stroke: var(--s4); } .line.s5 { stroke: var(--s5); }
 .line.o1 { stroke: var(--o1); } .line.o2 { stroke: var(--o2); } .line.o3 { stroke: var(--o3); } .line.o4 { stroke: var(--o4); } .line.o5 { stroke: var(--o5); } .line.thin { stroke-width: 1.5; }
 .dot { stroke: var(--surface); stroke-width: 2; } .dot.s1 { fill: var(--s1); } .dot.ref { fill: var(--muted); }
+.dot.o1 { fill: var(--o1); } .dot.o2 { fill: var(--o2); } .dot.o3 { fill: var(--o3); } .dot.o4 { fill: var(--o4); } .dot.o5 { fill: var(--o5); }
 .crosshair { stroke: var(--text2); stroke-width: 1; } .focus { fill: none; stroke: var(--text); stroke-width: 2; }
 details { margin-top: 6px; color: var(--text2); font-size: 13px; } summary { cursor: pointer; }
 table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; } .scroll { overflow-x: auto; }

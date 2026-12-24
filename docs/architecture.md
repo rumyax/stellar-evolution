@@ -30,7 +30,7 @@ reports           report.js (zams, page, figure, legend)   tracks-report.js   su
 | `eos.js` | equations of state: ideal, Saha, with their derivatives | `idealGas`, `sahaGas`, `differences`, `invert` |
 | `opacity.js` | OPAL + Ferguson tables joined and interpolated | `opacityTables`, `tableOpacity` |
 | `physics.js` | the microphysics bundle of a composition | `createPhysics`, `burning`, `plasmaNeutrinos`, `conductiveOpacity`, `mixingLength`, `release*` |
-| `mesh.js` | Lagrangian mass mesh | `faceMasses`, `cellMasses`, `remesh`, `refine`, `shed` |
+| `mesh.js` | the mesh: Lagrangian, floating above the shells of asymptotic giants | `faceMasses`, `cellMasses`, `remesh`, `refine`, `fallAcross`, `regrid`, `bothEnds`, `gatherer`, `shed` |
 | `star.js` | the static star: equations, solve, guesses, description | `solve`, `work`, `zams`, `guess`, `rescale`, `describe`, `toutZAMS` |
 | `evolution.js` | the time steps of a life | `evolve`, `zamsStar`, `phaseOf`, `wind` |
 | `oscillations.js` | radial oscillations of a model or a saved profile | `radialModes`, `frequency`, `period` |
@@ -80,19 +80,17 @@ base of its envelope for ~10% of L). `evolution.phaseOf` gives the phase of a re
 **A profile** (`profile-*.json`, `end-*.json`): a `describe` output plus `age` (years) and `last` for the final model. It does
 not keep the raw model arrays.
 
-**A state** of `evolve`, kept every 200 steps after the mesh has followed the star: `{ steps, failures, continued, age, dt
-(years), clock (age and dt in seconds, as they run), L0, ignited, race (of halving and continuation), trend (how each shell
-changed over the last step, from which Newton starts the next), model }`, all in plain arrays and numbers, so that it goes through
-JSON without losing a digit. `evolve(..., { start: state })` goes on from its model; with the records up to it as `start.history`
-it is the same run, digit for digit. The last state of a run is `state-<M>.json`, the one 200–400 steps before the end
-`restart-<M>.json` (`state.json`, `restart.json` for the Sun).
+**A state** of `evolve`, kept every 200 steps after the mesh has followed the star: `{ steps, failures, age, dt (years), clock
+(age and dt in seconds, as they run), L0, ignited, trend (how each shell changed over the last step, from which Newton starts the
+next; with `lnDm`, the masses of the cells, where the mesh floats), model }`, all in plain arrays and numbers, so
+that it goes through JSON without losing a digit. `evolve(..., { start: state })` goes on from its model; with the records up to
+it as `start.history` it is the same run, digit for digit. The last state of a run is `state-<M>.json`, the one 200–400 steps
+before the end `restart-<M>.json` (`state.json`, `restart.json` for the Sun).
 
 ## The static star (`star.js`)
 
-Unknowns of block k: ln ρ and ln T of cell k, ln r and L of face k + 1 (L scaled by the surface L of the start). For tests,
-`unknown: 'auto'` makes ln P the unknown of the cells where radiation gives more than half of the pressure at the start of a
-solve (β < 0.5), and `'pressure'` of all cells, with ρ from P and T by secant steps from the cell's last ρ. Equations of
-block k:
+Unknowns of block k: ln ρ and ln T of cell k, ln r and L of face k + 1 (L scaled by the surface L of the start). Equations of block
+k:
 
 ```
 mass       3 ln r(k+1) = ln( r³(k) + 3 dm(k) / 4πρ(k) )
@@ -106,10 +104,27 @@ The last block closes on the photosphere of a grey atmosphere: τ = 2/3, T = Tef
 ε_grav = −(u − u₀ + ∫P d(1/ρ)) / dt, u₀, P₀, ρ₀ of the same shell at the start of the step at its new composition, the work
 (`work`) along a power law from P₀, ρ₀ to P, ρ (`heat: 'entropy'` selects −cP T (d ln T − ∇ad d ln P)/dt instead, for tests).
 
-`solve(model, { previous, dt, unknown, ...newton options })` changes the model in place (the model keeps ln ρ whatever the
-unknowns). A cell's state (EOS, κ, burning) is computed again only when its ln ρ (ln P) or ln T changed: of the 12 perturbed
-residual calls of the Jacobian, those of ln r and L reuse all cells. Newton's scale: 1 for the logs, `1e4 · max(|L|, 0.1
-L_surface)` for L (L converges to 10⁻⁴); damping caps the largest log correction at `maxStep` (0.5); L is not damped.
+`solve(model, { previous, dt, float, ...newton options })` changes the model in place. A cell's state (EOS, κ, burning) is computed
+again only when its ln ρ or ln T changed: of the 12 perturbed residual calls of the Jacobian, those of ln r and L reuse all cells.
+Newton's scale: 1 for the logs, `1e4 · max(|L|, 0.1 L_surface)` for L (L converges to 10⁻⁴); damping caps the largest log
+correction at `maxStep` (0.5); L is not damped.
+
+**On a floating mesh** (`float: { from, shares }`) the blocks have six unknowns. The two more: the place of face k + 1, by the
+mass between it and the face `from` or the surface, whichever is less (in units of the cell as it starts), and the stretch of the
+mesh, one number kept in every block. Their equations, for the cells from `from` up:
+
+```
+mesh       G m(k+1) dm(k) / 4π r²(k) r²(k+1) P(k) = shares[k] · stretch(k)      the fall of ln P across the cell
+stretch    stretch(k) = stretch(k+1)                                            in the last block: no mass above the photosphere
+```
+
+`previous` then has the masses of the old cells (`dm`) and what the wind took since (`lost`), and its cells may be others. The
+heat of a floating cell is the sum over the pieces of old cells whose matter it now holds (`mesh.gatherer`), each −(u − u₀ + ∫P
+d(1/ρ)) of its own; within an old cell the heat runs as the parabola with the mean of the cell and, on its faces, the values
+between its own and its neighbors', so that it has no kinks as a face passes an old one. No floating cell may lose more than 60%
+of its mass in an iteration. Below `from` the two unknowns are idle. The derivatives by the places of the faces are taken by the
+masses of the cells and worked over (`chain`): where cells hold 10⁻⁷ of the mass their faces are counted by, differences by the
+unknowns themselves would keep no digits.
 
 `guess(M)` builds the first star: the n = 3 polytrope of Tout's radius under an atmosphere at Tout's luminosity, on 3000 cells,
 then remeshed. `rescale(model, M)` moves a model to another mass by homology. `zams(M, physics, { cells, from, passes })` solves
@@ -121,13 +136,20 @@ in mass, halving a step that fails.
 - `remesh(model, cells)`: a new mesh whose cells share equally the variation of ln P, ln T, ln ρ, X and C+O (once they vary),
   r/R, m/M and L/L_surface, each counted over the star as one; an old cell's weight is capped at 4 new cells; the composition is
   remapped by mass. Used to build ZAMS stars and in tests (`mesh: 'global'`)
-- `refine(model, cells, { merge, from })`: the evolution's mesh. The weights are those of `remesh` plus ln κ (the opacity peaks
-  of an envelope, the iron bump and hydrogen ionization, need their own cells). A cell whose weight exceeds two shares is split
-  in up to four (ln ρ, ln T linear between the centers of the neighbors, by the masses of the cells around, so that cells of
-  10⁻¹² of the mass near the surface interpolate as well as the core; the composition of the parent), neighbors weighing less
-  than half a share together merge (ρ from the volume, T and composition by mass); cells below the mass `from` are left alone;
-  the mesh stays under 4 times `cells` (the steps of composition left by thermal pulses each hold cells). Every untouched cell
-  keeps its values to the last bit, so ε_grav sees no change of state where there was none
+- `refine(model, cells, { merge, from, upTo, trend })`: the evolution's Lagrangian mesh. The weights are those of `remesh` plus ln
+  κ (the opacity peaks of an envelope, the iron bump and hydrogen ionization, need their own cells). A cell whose weight exceeds
+  two shares is split in up to four (ln ρ, ln T linear between the centers of the neighbors, by the masses of the cells around, so
+  that cells of 10⁻¹² of the mass near the surface interpolate as well as the core; the composition of the parent), neighbors
+  weighing less than half a share together merge (ρ from the volume, T and composition by mass); cells below the mass `from` and
+  from cell `upTo` up are left alone; the mesh stays under 4 times `cells` (the steps of composition left by thermal pulses each
+  hold cells). Every untouched cell keeps its values to the last bit, so ε_grav sees no change of state where there was none. A
+  `trend`, if given, comes back on the new mesh
+- `regrid(model, cells, from, trend)`: the start of a step on a floating mesh: the cells from cell `from` up split and merged by
+  the same weights, but along ln P (ln T linear in ln P between the centers of the old cells, ρ from the equation of state, the
+  masses ∝ r⁴P); returns the model, the trend that goes with it and the share of the fall of ln P of each cell (`fallAcross`).
+  Only a first guess: the heat of the step is told from the model before it, on its own mesh
+- `bothEnds(dm, from)`: the masses below and above the faces of the floating part, each summed from its own end; `gatherer(dm,
+  from, lost, smooth)`: what the matter now in a cell brings along from the old cells it comes from
 - `shed(model, dM, m0)`: takes the mass dM off every cell above the mass m0 in proportion, keeping its state and composition
 
 ## A time step (`evolution.evolve`)
@@ -136,35 +158,36 @@ in mass, halving a step that fails.
 stop?      maxAge; until 'hydrogen' (Xc < 1e-4); 'helium' (the flash: L_He > 100 L☉ with η_c > 3, or Yc < 1e-4);
            'agb' (no H and He in the center, η_c > 3, envelope < 0.1 core: 'AGB tip'; or Tc > 600 MK: 'carbon');
            'dwarf' (phase white dwarf and L < dwarfL, 10⁻³ L☉ by default: 'white dwarf'; or 'carbon')
+float      with no H and He in a degenerate center (η_c > 3) the mesh floats from the lowest cell above which all matter is that of
+           the middle of the envelope, to 10⁻³ in X, C, O, or to 0.05 below 10⁷ K (`floatingFrom`), if at least 30 cells do
 wind       Ṁ (`evolution.wind`: Reimers; Blöcker on the AGB with a degenerate core while its pulsation period, by Ostlie & Cox,
            exceeds 100 days, fading to 50; past the AGB above 8000–12 000 K the wind of a planetary nebula nucleus, Miller
-           Bertolami's after Pauldrach), shed from above the envelope base (X ≥ 0.9 Xs), ≤ half of it
+           Bertolami's after Pauldrach), shed from above the envelope base (X ≥ 0.9 Xs), ≤ half of it; from the outer half of floating cells
 burn       start-of-step rates: X exactly (dX/dt = −aX² − bX), then Y, C, O by backward Euler; convective zones mixed (with
            overshoot of a core, and the surface skin with the envelope); a zone whose base is hotter than 10⁸ K is mixed in two
            parts, below and above the edge of the hydrogen-free core (X < 10⁻⁴), so a late helium flash takes in no hydrogen
-start      each shell extrapolated as it changed over the last step (if the mesh did not change)
+start      the floating cells split and merged (regrid); then each shell extrapolated as it changed over the last step (if the
+           Lagrangian mesh did not change, or where the mesh floats), with the masses of the floating cells
 solve      the structure, ε_grav from the start state at the new composition
-Heun       burn again from the start at the mean of the rates of both ends, mix, solve again (second order in dt)
-fail?      on a Newton failure, back to the start, dt / 2; 'failed' below 10⁻⁶ yr. From the tip of the AGB on, whichever of two ways
-           leads the race (the farther for 1000 Newton iterations): halving, or continuation in dt, the same step solved for
-           dt/64 from its start, then for dt stretched back (×2…4, ×√ after a failure), each from the last solution, the end
-           dropped if the surface L or R moved by more than a factor 1.65
+Heun       burn again from the start at the mean of the rates of both ends, mix, solve again (second order in dt); floating cells
+           burn at the rates of the start, and take the composition of the matter now in them, before the second solve and after it
+fail?      on a Newton failure, back to the start, dt / 2; 'failed' below 10⁻⁶ yr. The next try is not extrapolated, but where the
+           mesh floats only a second failure in a row drops the extrapolation
 dt next    the largest of the changes against their allowances, ×(0.3…1.25), ×0.8 if Newton took more than 15 iterations:
            Xc 0.01, Yc 0.01, helium core min(coreStep, shellStep × shell width), C/O core coreStep (both in units of the mass),
            envelope 5% (when there is a wind), Tc 1%, ρc 3%, Tmax 1%, L_He + 10⁻³ L 10% (inside); L 2%, R 2%, Teff 1% (the
-           surface; all in ln). Past the AGB (envelope < 0.01 core) the surface cannot hold dt below 0.1 G M M_env / R L
+           surface; all in ln). Where the mesh floats, the surface cannot hold dt below 0.03 √(R³/GM)
 record     history line; profiles at the requested ages (onProfile); onStep(record, steps, model, { model, age, dt, L0, ignited })
 mesh       refine, holding the helium core (from = helium core mass) while 'helium flash', or L_He > L, or L_He > 0.01 L
-           changing by more than 2% a step; a refined mesh with any value not finite is dropped (the old one goes on)
+           changing by more than 2% a step, and the floating cells; a refined mesh with any value not finite is dropped (the old one goes on)
 keep       every 200 steps (`keepEvery`) the state, the last two in memory; onKeep(state, history), which the worker writes to disk
 ```
 
-Options of `evolve` for tests: `mesh` ('local', 'global', 'split'), `remeshEvery`, `heun`, `heat`, `newton` (passed to
-`star.solve` and `solver.newton`, e.g. `{ maxStep }`, `{ unknown: 'auto' }`), `continuation` ('always', or false for never; by
-default it races with halving), `surfaceFloor` (0.1, in units of G M M_env / R L), `maxIterations` (15: the Newton iterations
-above which the next dt shrinks by 0.8), `start` (a state, or a model alone as `{ model, age, dt, L0, ignited }`), `onIteration`,
-`onFail`; `dwarfL` sets where 'dwarf' stops; `maxHours` ends a star after that much time on the clock. The result: `{ M, history,
-profiles, reason, steps, failures, continued, settings, restart, state }` (`continued` counts the steps reached by continuation).
+Options of `evolve` for tests: `mesh` ('local', 'global', 'split'), `floating` (false: Lagrangian to the end), `remeshEvery`,
+`heun`, `heat`, `newton` (passed to `solver.newton`, e.g. `{ maxStep }`), `maxIterations` (15: the Newton iterations above which
+the next dt shrinks by 0.8), `start` (a state, or a model alone as `{ model, age, dt, L0, ignited }`), `onIteration`, `onFail`;
+`dwarfL` sets where 'dwarf' stops; `maxHours` ends a star after that much time on the clock. The result: `{ M, history, profiles,
+reason, steps, failures, settings, restart, state }`.
 
 ## The microphysics (`physics.js` and below)
 
@@ -190,7 +213,7 @@ thermo, opacity, burning, density, temperature, gradient, photosphere }`, each t
 Every star writes its own files from its worker thread as it goes (`runs.js`), the name being `-<M>` for a track and empty for the
 Sun: `history<name>.jsonl` (a record a line) and `state<name>.json` every 200 steps, `profile<name>-<age in Gyr>.json` at the ages
 asked for, and at its end `end<name>.json` (`profile-end.json` for the Sun), `restart<name>.json` and `track<name>.json` (`{ M,
-reason, error, steps, failures, continued, seconds }`). So the main thread holds no histories until it draws the report, a run can
+reason, error, steps, failures, seconds }`). So the main thread holds no histories until it draws the report, a run can
 be stopped at any time, and `--resume` finds everything it needs; `run.pid`, there while the run goes, keeps a second process off
 it. `sun.js` adds `sun.json`, the calibration (`{ Y0, alpha, physics, iterations, seconds }`), and `writeReport` of either report
 `report.html` (and `isochrones.json` for tracks). `readTracks` and `readSun` put a run together from these files, a star still

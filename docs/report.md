@@ -286,11 +286,69 @@ No new physics, but the means to go further:
   [limits.md](limits.md)
 - the energy balance also found an error past the AGB: shells squeezed a hundredfold within a step gave off **heat out of
   nothing**, up to 61% of the light of the stalled 2–2.5 Msun, and raised L by a quarter to a third in the reference tracks of 1
-  and 1.2 Msun as they left the branch ([numerics.md](numerics.md)). It is corrected; the numbers above and in the readme are of
-  runs made before. Those that will change: the times to 7080 K, and how far 1.5–2.5 Msun get. 1 Msun run again (halving instead
-  of continuation where that is quicker, which avoids most of the error) leaves the same white dwarf of 0.558 Msun and cools as
-  before, to 10⁻² and 10⁻³ L☉ in 166 and 856 Myr, but takes 5.2 kyr to 7080 K instead of 1.9, and has its late helium flash at 70
-  000 K instead of 92 000
+  and 1.2 Msun as they left the branch ([numerics.md](numerics.md)). It is corrected; the numbers above are of runs made before,
+  those of the rerun are in the next section. 1 Msun run again at once (halving instead of continuation where that is quicker,
+  which avoids most of the error) left the same white dwarf of 0.558 Msun and cooled as before, to 10⁻² and 10⁻³ L☉ in 166 and 856
+  Myr, but took 5.2 kyr to 7080 K instead of 1.9, and had its late helium flash at 70 000 K instead of 92 000
+
+### After stage 5: a mesh that floats, and stars followed to their end
+
+Stars above 1.2 Msun had stopped where they lose their envelopes: between the burning shells and the swollen envelope ρ falls by
+orders of magnitude over a millionth of the mass, and Newton's iterations failed on the mass shells that had to fall down that
+cliff. From the start of the asymptotic giant branch the mesh now floats above the shells, its cells holding shares of the fall of
+ln P instead of their matter ([numerics.md](numerics.md) tells what it took). Continuation in dt, its race with halving and ln P
+as an unknown are gone. The phases before the branch are computed as before, to the last digit. Everything past it was run again.
+
+The Sun:
+
+| | when | L, L☉ | R | Teff, K | mass, Msun | surface X |
+|---|---|---|---|---|---|---|
+| leaves the AGB (envelope 1% of the star) | 12.498 Gyr | 4070 | 155 R☉ | 3700 | 0.559 | 0.696 |
+| 7080 K | 3.13 kyr after | | | 7080 | | |
+| nucleus of a planetary nebula, hottest: the white dwarf begins | 18.3 kyr after | 1170 | 8.2 R⊕ | 123 556 | 0.554 | 0.696 |
+| 1 L☉ | 3.21 Myr of cooling | 1 | 1.88 R⊕ | 43 801 | | |
+| 0.1 L☉ | 16.1 Myr | 0.1 | 1.66 R⊕ | 26 333 | | |
+| 10⁻² L☉ (Renedo et al. 2010: 170 Myr) | 171 Myr | 0.01 | 1.54 R⊕ | 15 311 | | |
+| 10⁻³ L☉ (Renedo et al. 2010: 800 Myr): the end, at 13.364 Gyr | 866 Myr | 0.001 | 1.47 R⊕ | 8807 | 0.554 | 0.696 |
+
+The tracks (MB16: the models of Miller Bertolami for 1, 1.25, 1.5, 2, 3 and 4 Msun):
+
+| M, Msun | end | at | left, Msun | Cummings | MB16 | to 7080 K | MB16 | to the hottest | MB16 | hottest, K | late flash | to 10⁻² / 10⁻³ L☉ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.8 | age limit | 20 Gyr | | | | | | | | | | |
+| 0.9 | Newton failed | 17.9 Gyr | (core 0.471) | 0.561 | | | | | | | | at the peak of its helium flash |
+| 1 | white dwarf | 13.1 Gyr | 0.558 | 0.569 | 0.528 | 3.7 kyr | 9.1 kyr | 17.0 kyr | 24.9 kyr | 121 100 | none | 165 / 847 Myr |
+| 1.2 | white dwarf | 7.55 Gyr | 0.572 | 0.585 | 0.562 | 1.7 kyr | 4.1 kyr | 2.6 kyr | 6.0 kyr | 77 700 | at 70 700 K, loop to 4760 K, then 120 600 K | 156 / 794 Myr |
+| 1.5 | white dwarf | 4.04 Gyr | 0.588 | 0.609 | 0.576 | 0.73 kyr | 3.4 kyr | 4.5 kyr | 4.5 kyr | 152 400 | at 89 100 K and 118 L☉, loop to 5460 K, then 157 000 K | 144 / 811 Myr |
+| 2 | white dwarf | 2.45 Gyr | 0.603 | 0.649 | 0.580 | 0.41 kyr | 2.3 kyr | 2.7 kyr | 2.0 kyr | 170 500 | none | 162 / 832 Myr |
+| 2.5 | white dwarf | 1.72 Gyr | 0.643 | 0.689 | | 0.17 kyr | | 1.1 kyr | | 202 200 | none | 165 / 837 Myr |
+| 3 | white dwarf | 1.40 Gyr | 0.698 | 0.745 | 0.657 | 83 yr | 1.2 kyr | 0.49 kyr | 0.38 kyr | 235 400 | none | 174 / 892 Myr |
+| 4 | Newton failed | 226 Myr | 0.841 | 0.899 | 0.833 | 25 yr | 0.59 kyr | 74 yr | 50 yr | 137 900, the end | | |
+| 5 | Newton failed | 125 Myr | 0.924 | 1.006 | | 13 yr | | 26 yr | | 151 400, the end | | |
+| 7 | time limit | 56.6 Myr | (core 1.178) | 1.220 | | | | | | | | 0.14 Msun of envelope left |
+| 10 | carbon | 27.6 Myr | (helium core 3.07) | | | | | | | | | |
+| 15 | carbon | 14.6 Myr | (helium core 5.15) | | | | | | | | | |
+
+- the masses left are those of the runs before, now with 2–3 Msun followed to the end; 2–8% below the clusters, 2–6% above Miller
+  Bertolami's
+- from 7080 K to the hottest point 1.5, 2 and 3 Msun take 1.0, 1.35 and 1.3 times as long as his models, on white dwarfs 2–6%
+  heavier. From an envelope of 1% to 7080 K 1–3 Msun are two to fifteen times quicker, 4 Msun 24 times: the superwind still blows
+  then
+- the late flash of 1.5 Msun comes on the white dwarf track (L_He = 1.9·10⁶ L☉); its surface goes from X = 0.69 to 0.10, and what
+  hydrogen is left burns for 0.3% of its light at 10⁻³ L☉. 1.2 Msun keeps X = 0.66 and 9%, 1 Msun 0.68 and 21%, the Sun 0.70 and
+  25%, 2, 2.5 and 3 Msun, which had no flash, 12, 7 and 3%
+- the Sun and 1 Msun, which had late flashes in every run before, have none here. When a star flashes once more hangs on the phase
+  of its pulses as it leaves the branch, and the first pulses still hang on the lengths of the steps ([numerics.md](numerics.md),
+  The first thermal pulses)
+- 4 and 5 Msun go through all of their 8 and 14 thermal pulses (every 6 and 3 kyr, up to 1.2 and 0.9·10⁶ L☉ from helium), lose the
+  last of the envelope with the gas pressure at its base down to 0.4–0.5% of the whole, and end as they get hot: at 138 000 and
+  151 000 K the photosphere comes into the iron opacity bump, and at 15 000–18 000 L☉ radiation alone holds more than the weight
+  of the layers there
+- 7 Msun loses its envelope on the early AGB: after the second dredge-up its core is 1.178 Msun, the hydrogen shell comes back to
+  life, L reaches 55 000 L☉ and the superwind takes 5 Msun within 13 000 years, before a thermal pulse. At 0.14 Msun of envelope a
+  step was down to a day and one in eight failed, for a reason of digits, not of physics ([numerics.md](numerics.md)); the run was
+  ended there
+- 1–3 Msun took 40–59 minutes each, on a thread; the runs before had left 1.5–2.5 Msun unfinished after 33–42 hours
 
 ## The reports
 

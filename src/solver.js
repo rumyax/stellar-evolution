@@ -49,11 +49,12 @@ const blockSolve = (A, B, C, F, delta, nb, nv) => {
     }
 };
 
-// Iterates y (changed in place) until the largest correction, each measured by scale(i, y), falls below tolerance.
-// residual(y, F, base) fills F, base false for the perturbed points of the Jacobian (so it may keep what it computes for the
-// others); step(i, y) is the finite-difference step of unknown i; a correction larger than maxStep (in its scale) of an unknown
-// for which damped(i) holds is shortened as a whole, and halved again while the residuals come out non-finite.
-export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, maxStep = 0.5, tolerance = 1e-10, maxIterations = 100, ...options }) => {
+// Iterates y (changed in place) until the largest correction, each measured by scale(i, y), falls below tolerance. residual(y, F,
+// base) fills F, base false for the perturbed points of the Jacobian (so it may keep what it computes for the others); step(i, y)
+// is the finite-difference step of unknown i; chain(A, B, C, F, y), if given, works the derivatives over before they are used; a
+// correction larger than maxStep (in its scale) of an unknown for which damped(i) holds is shortened as a whole, and so is one
+// longer than the share of it that limit(δ), if given, allows; it is halved again while the residuals come out non-finite.
+export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, limit = () => 1, chain = () => {}, maxStep = 0.5, tolerance = 1e-10, maxIterations = 100, ...options }) => {
     const n = nb * nv, F = new Float64Array(n), Fp = new Float64Array(n), yp = new Float64Array(n), h = new Float64Array(n);
     const A = new Float64Array(nb * nv * nv), B = new Float64Array(nb * nv * nv), C = new Float64Array(nb * nv * nv);
     const delta = new Float64Array(n), y0 = new Float64Array(n), finite = F => F.every(Number.isFinite);
@@ -81,6 +82,7 @@ export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, 
                 for (let r = 0; r < nv; r++) J[kb * nv * nv + r * nv + j] = (Fp[kb * nv + r] - F[kb * nv + r]) / hj;
             }
         }
+        chain(A, B, C, F, y);
         blockSolve(A, B, C, F, delta, nb, nv);
         let worst = 0, worstAt = 0, largest = 0;
         for (let i = 0; i < n; i++) {
@@ -89,7 +91,7 @@ export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, 
             if (damped(i) && !(d <= largest)) largest = d;
         }
         if (!Number.isFinite(worst)) throw new Error('the Newton correction is not finite');
-        let factor = Math.min(1, maxStep / largest);
+        let factor = Math.min(1, maxStep / largest, limit(delta));
         y0.set(y);
         for (let tries = 0; ; tries++) {
             for (let i = 0; i < n; i++) y[i] = y0[i] + factor * delta[i];

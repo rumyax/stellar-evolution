@@ -1,6 +1,6 @@
-import { G, Lsun, Msun, Rsun, year } from './constants.js';
+import { G, Msun, Rsun, year } from './constants.js';
 import { releaseAlpha, releaseCarbon, releaseCNO } from './physics.js';
-import { faceMasses, refine, remesh, shed } from './mesh.js';
+import { bothEnds, faceMasses, gatherer, refine, regrid, remesh, shed } from './mesh.js';
 import { describe, solve, zams } from './star.js';
 
 // Evolution: a sequence of static models, each a time step dt after the one before. A step
@@ -13,7 +13,9 @@ import { describe, solve, zams } from './star.js';
 //      star.solve).
 // dt grows by at most 1.25 a step and shrinks so that the central X and Y, the cores, L, R, Teff, Tc and ρc change little; a step
 // whose Newton iterations fail is taken again at half the dt. After each step the mesh is adjusted locally (mesh.refine): cells
-// split or merge where the star changed, the rest keep their values, so that no shell seems to lose or gain heat.
+// split or merge where the star changed, the rest keep their values, so that no shell seems to lose or gain heat. Above the
+// burning shells of an asymptotic giant, and of what becomes of it, the mesh floats instead (mesh.regrid): the matter flows
+// through its cells.
 
 // a zero-age main-sequence star of mass M (Msun), from 1 Msun by steps in mass of at most 25%, a step that fails taken again at
 // half its length (where convective zones come and go, the star of the last mass is a poor start), the last one fitted twice
@@ -115,16 +117,17 @@ const copy = model => ({
     X: model.X.slice(), C: model.C.slice(), O: model.O.slice()
 });
 
-// The wind of a star past the main sequence, Msun/yr, M, L, R in solar units. Cool: by Reimers (1975), Ṁ = 4·10⁻¹³ η L R / M
-// with η = reimers; on and past the asymptotic giant branch (no hydrogen nor helium in the center, which is degenerate) by
-// Blöcker (1995) where that is more: Ṁ = 4.83·10⁻⁹ M^−2.1 L^2.7 times Reimers' with η = blocker, the superwind, as the envelope
-// pulsates and dust drives it out. As Blöcker has it, the superwind dies as the star leaves the branch and its pulsation in
-// the fundamental mode quickens, from a period of 100 to 50 days (Ostlie & Cox 1986: log P = −1.92 − 0.73 log M + 1.86 log R,
-// days), its rate going over to Reimers' linearly in its logarithm, as the rates of pulsating stars rise exponentially with
-// their periods (linearly in the rate, the superwind blew the envelope away within this fade). Hot, past the branch: the wind a planetary nebula nucleus drives by its radiation (Miller Bertolami
-// 2016, eq. 6, after Pauldrach et al. 2004), Ṁ = 9.778·10⁻¹⁵ L^1.674 (Z/Z☉)^⅔, Z☉ = 0.0176 of the calibrated Sun. The cool wind
-// gives way to the hot one from 8000 to 12 000 K. Neither for the red supergiants of massive stars, whose hot cores head for
-// carbon burning, nor for hot massive stars, whose own winds are not modelled.
+// The wind of a star past the main sequence, Msun/yr, M, L, R in solar units. Cool: by Reimers (1975), Ṁ = 4·10⁻¹³ η L R / M with
+// η = reimers; on and past the asymptotic giant branch (no hydrogen nor helium in the center, which is degenerate) by Blöcker
+// (1995) where that is more: Ṁ = 4.83·10⁻⁹ M^−2.1 L^2.7 times Reimers' with η = blocker, the superwind, as the envelope pulsates
+// and dust drives it out. As Blöcker has it, the superwind dies as the star leaves the branch and its pulsation in the
+// fundamental mode quickens, from a period of 100 to 50 days (Ostlie & Cox 1986: log P = −1.92 − 0.73 log M + 1.86 log R, days),
+// its rate going over to Reimers' linearly in its logarithm, as the rates of pulsating stars rise exponentially with their
+// periods (linearly in the rate, the superwind blew the envelope away within this fade). Hot, past the branch: the wind a
+// planetary nebula nucleus drives by its radiation (Miller Bertolami 2016, eq. 6, after Pauldrach et al. 2004), Ṁ = 9.778·10⁻¹⁵
+// L^1.674 (Z/Z☉)^⅔, Z☉ = 0.0176 of the calibrated Sun. The cool wind gives way to the hot one from 8000 to 12 000 K. Neither for
+// the red supergiants of massive stars, whose hot cores head for carbon burning, nor for hot massive stars, whose own winds are
+// not modelled.
 export const wind = (s, reimers, blocker, Z = 0.02) => {
     if (s.Xc > 1e-4) return 0;
     const late = s.Yc < 1e-4 && s.etac > 3, hot = Math.min(1, Math.max(0, (s.Teff - 8000) / 4000));
@@ -134,11 +137,48 @@ export const wind = (s, reimers, blocker, Z = 0.02) => {
     return (1 - hot) * cool + (late ? hot * 9.778e-15 * s.L ** 1.674 * (Z / 0.0176) ** (2 / 3) : 0);
 };
 
-// the mass (g) from the center up to the envelope, the layers above that hold the hydrogen of the surface (to 10%)
-const envelopeBase = ({ M, dm, X }) => {
+// the cell where the envelope begins, the layers above that hold the hydrogen of the surface (to 10%), and the mass (g) from the
+// center up to it
+const envelopeCell = ({ X }) => {
     let k = X.length - 1;
     while (k > 0 && X[k - 1] >= 0.9 * X.at(-1)) k--;
-    return faceMasses(dm, M).inside[k];
+    return k;
+};
+const envelopeBase = model => faceMasses(model.dm, model.M).inside[envelopeCell(model)];
+
+// Where the mesh floats from the asymptotic giant branch on: the first cell above which matter may flow from cell to cell,
+// because it is the matter of the middle of the envelope (which begins with cell `base`), to 10⁻³ in X, C and O, or to 0.05 where
+// it is colder than 10⁷ K: nothing burns there, and no harm comes of what the flow blurs. None, the number of cells, where fewer
+// than 30 would float. `above` has the masses above the faces
+const floatingFrom = (cells, matter, above, base) => {
+    const N = cells.length, middle = above.findIndex(x => x < above[base] / 2) - 1, flows = k => matter.every(V => Math.abs(V[k] - V[middle]) < (cells[k].T < 1e7 ? 0.05 : 1e-3));
+    let from = N;
+    while (from > 2 && flows(from - 1)) from--;
+    return N - from < 30 ? N : from;
+};
+
+// What the cells and faces of a model changed by from `origin`, the model at the start of the step, over dt: the trend it goes on
+// with; with the logarithm of the masses of the cells where the mesh floats
+const trendOf = (model, origin, dt, floats) => ({
+    cells: model.dm.length, dt, ...Object.fromEntries(['lnRho', 'lnT', 'lnR', 'L'].map(key => [key, Float64Array.from(model[key], (v, i) => v - origin[key][i])])),
+    ...floats ? { lnDm: Float64Array.from(model.dm, (v, k) => Math.log(v / origin.dm[k])) } : {}
+});
+
+// A better start for Newton: each shell of the model goes on changing as it did over the last step, scaled to this one by f (as
+// MESA does), which follows a burning shell that moves out through the mesh; so do the masses of the floating cells, from cell
+// `from` up, those of the outer half making up the sum
+const goOn = (model, trend, f, from) => {
+    for (const key of ['lnRho', 'lnT', 'lnR', 'L']) {
+        const V = model[key], D = trend[key];
+        for (let i = 0; i < V.length; i++) if (Number.isFinite(D[i])) V[i] += f * D[i];
+    }
+    const N = model.dm.length;
+    if (from === N || !trend.lnDm) return;
+    const { below, above } = bothEnds(model.dm, from), dm = model.dm.map((x, k) => x * (k < from ? 1 : Math.exp(f * trend.lnDm[k]))), outer = k => k >= from && below[k + 1] >= above[k + 1];
+    let deep = 0, rest = 0;
+    for (let k = from; k < N; k++) if (outer(k)) rest += dm[k]; else deep += dm[k];
+    const scale = (above[from] - deep) / rest;
+    if (scale > 0.5 && scale < 2) model.dm = dm.map((x, k) => outer(k) ? x * scale : x);
 };
 
 // The phase of a model, by its center, whether helium has ignited, its envelope (Msun) and its burning. A degenerate center
@@ -177,8 +217,8 @@ const restored = model => ({ M: model.M, ...Object.fromEntries(arrays.map(key =>
 //   'agb' — on through the helium flash, the burning of helium in the core and the asymptotic giant branch with its thermal
 //   pulses, until the wind has left an envelope of a tenth of the degenerate core: the tip of the branch, where the superwind
 //   takes the rest within some thousand years, the star leaves the branch and its core, the mass left without the envelope,
-//   becomes a white dwarf (a static model can follow neither that envelope, whose base then runs on radiation pressure, nor its
-//   loss); or until the center of a massive star reaches 600 MK, where carbon ignites ('carbon'), which this model does not burn;
+//   becomes a white dwarf; or until the center of a massive star reaches 600 MK, where carbon ignites ('carbon'), which this
+//   model does not burn;
 //   'dwarf' — on past that tip, as the star leaves the branch and burns out, until it is a white dwarf fainter than dwarfL (L☉),
 //   or carbon ignites;
 // or at maxAge, after maxSteps or maxHours (of the clock on the wall), or when a step fails even at a millionth of a year. A cool star
@@ -187,40 +227,23 @@ const restored = model => ({ M: model.M, ...Object.fromEntries(arrays.map(key =>
 // as plain arrays and numbers. The one kept 200–400 steps before the end comes back as `restart`, the last one as `state`. Either goes
 // on as `start`: from its model alone, or, with the records up to it as `start.history`, as the same run, to the last digit.
 export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hydrogen', maxSteps = 50000, maxHours = Infinity, profiles = [], remeshEvery = 1, coreStep = 0.002, shellStep = 0.25,
-    maxIterations = 15, reimers = 0, blocker = 0, dwarfL = 1e-3, start = null, mesh = 'local', heun = true, heat = 'energy', newton = {}, continuation = true, surfaceFloor = 0.1,
+    maxIterations = 15, reimers = 0, blocker = 0, dwarfL = 1e-3, start = null, mesh = 'local', floating = true, heun = true, heat = 'energy', newton = {},
     keepEvery = 200, onStep, onKeep, onProfile, onFail, onIteration } = {}) => {
-    // mesh, heun, heat, newton (options of solver.newton) and continuation ('always', or false for never) choose the methods, for tests
+    // mesh, floating, heun, heat and newton (options of solver.newton) choose the methods, for tests
     let model = start ? { ...restored(start.model), physics } : zamsStar(Mstar, physics, cells), [age, dt] = start ? start.clock ?? [start.age * year, start.dt * year] : [0, 1e5 * year];
-    let d = describe(model), failures = start?.failures ?? 0, continued = start?.continued ?? 0, ignited = start?.ignited ?? false, trend = start?.trend ?? null;
+    let d = describe(model), failures = start?.failures ?? 0, ignited = start?.ignited ?? false, trend = start?.trend ?? null;
     const L0 = start?.L0 ?? d.summary.L, saved = [], stops = profiles.map(t => t * year).filter(t => !start || t > age * (1 + 1e-9)).sort((a, b) => a - b);
     const state = (d, model) => ({ Lstart: L0, ignited, envelope: (model.M - envelopeBase(model)) / Msun, wind: wind(d.summary, reimers, blocker, physics.settings.Z) });
     const history = start?.history ?? [record(age, 0, 0, d, state(d, model))], began = performance.now();
     const profile = last => { saved.push({ age: age / year, ...last, ...d }), onProfile?.(saved.at(-1)); };
     if (stops[0] === 0) profile(), stops.shift();
-    let reason = 'maxSteps', steps = history.length - 1;
+    let reason = 'maxSteps', steps = history.length - 1, stumbled = false;
     const snapshot = () => ({
-        steps, failures, continued, age: age / year, dt: dt / year, clock: [age, dt], L0, ignited, race: { ...race, pace: [...race.pace] }, // clock: age and dt in seconds
+        steps, failures, age: age / year, dt: dt / year, clock: [age, dt], L0, ignited, // clock: age and dt in seconds
         trend: trend && Object.fromEntries(Object.entries(trend).map(([key, v]) => [key, typeof v === 'number' ? v : Array.from(v)])),
         model: Object.fromEntries(['M', ...arrays].map(key => [key, key === 'M' ? model.M : Array.from(model[key])]))
     });
     const kept = start?.history ? [{ ...start, history: undefined }] : []; // a run carried on has its start to go back to
-    // From the tip of the AGB on, a step that Newton cannot take is halved, or reached by continuation in dt (see solveStep), which costs
-    // some twenty ordinary steps but lets the steps grow where halving keeps them at days for good. Which of the two carries the star
-    // farther for the same work changes along the way, so they race: each way (0 halves, 1 continues) goes on for 1000 Newton
-    // iterations at a time; the one with the better pace, seconds of the star an iteration, takes the next turn, and the other gets
-    // a turn to show its pace anew every eighth time
-    const race = start?.race ? { ...start.race, pace: [...start.race.pace] } : { way: 0, pace: [null, null], time: 0, work: 0, trouble: false, turns: 0 };
-    let work = 0; // Newton iterations of the step at hand
-    const judge = (time, trouble) => {
-        race.time += time, race.work += work, race.trouble ||= trouble;
-        if (race.work < 1000) return;
-        if (race.trouble) {
-            const other = 1 - race.way;
-            race.pace[race.way] = race.time / race.work;
-            if (race.pace[other] === null || race.pace[other] > race.pace[race.way] || ++race.turns >= 8) race.way = other, race.turns = 0;
-        }
-        race.time = race.work = 0, race.trouble = false;
-    };
     while (steps < maxSteps) {
         const s = d.summary;
         if (performance.now() - began > maxHours * 3.6e6) { reason = 'maxHours'; break; }
@@ -232,91 +255,72 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
         if ((until === 'agb' || until === 'dwarf') && s.Tc > 6e8) { reason = 'carbon'; break; }
         if (until === 'dwarf' && history.at(-1).phase === 'white dwarf' && s.L < dwarfL) { reason = 'white dwarf'; break; }
         const target = Math.min(maxAge * year, stops[0] ?? Infinity);
-        const step = Math.min(dt, target - age), begin = copy(model);
-        // the wind takes its mass off the envelope first, at most half of it a step
-        const envelopeFrom = envelopeBase(model), blown = Math.min(wind(s, reimers, blocker, physics.settings.Z) * Msun * step / year, 0.5 * (model.M - envelopeFrom));
-        if (blown > 0) model = shed(model, blown, envelopeFrom);
-        // burn at the rates of the model at the start, then mix the convective zones
-        const rates = d.cell.map(rateCoefficients);
-        [model.X, model.C, model.O] = mix(burn(d.cell, rates, step), model.dm, d.face, d.cell.map(c => c.T), physics.settings.overshoot);
-        // a better start for Newton: each shell goes on changing as it did over the last step, scaled to this one (as MESA does),
-        // which follows a burning shell that moves out through the mesh
-        if (trend && trend.cells === model.dm.length) for (const key of ['lnRho', 'lnT', 'lnR', 'L']) {
-            const V = model[key], D = trend[key], f = step / trend.dt;
-            for (let i = 0; i < V.length; i++) if (Number.isFinite(D[i])) V[i] += f * D[i];
-        }
+        const step = Math.min(dt, target - age), begin = copy(model), faces = faceMasses(begin.dm, begin.M), N = begin.dm.length;
+        // burn at the rates of the model at the start
+        const rates = d.cell.map(rateCoefficients), ashes = burn(d.cell, rates, step), envelopeFrom = envelopeBase(model);
+        // past the burning of helium, with a degenerate center, the mesh floats above the burning shells
+        const late = floating && heat === 'energy' && s.Xc < 1e-4 && s.Yc < 1e-4 && s.etac > 3, from = late ? floatingFrom(d.cell, ashes, faces.above, envelopeCell(model)) : N, floats = from < N;
+        // the wind takes its mass off the envelope, at most half of it a step; off the outer half of floating cells, so that the
+        // faces deep down, where the cells are tiny, stay where they were in the mass
+        const base = floats ? faces.inside[faces.above.findIndex(x => x < faces.above[from] / 2) - 1] : envelopeFrom, blown = Math.min(wind(s, reimers, blocker, physics.settings.Z) * Msun * step / year, 0.5 * (model.M - base));
+        if (blown > 0) model = shed(model, blown, base);
+        // then mix the convective zones
+        const masses = model.dm, temperatures = d.cell.map(c => c.T), mixed = species => mix(species, masses, d.face, temperatures, physics.settings.overshoot);
+        let matter = mixed(ashes);
+        [model.X, model.C, model.O] = matter;
+        const went = trend;
+        let shares = null;
+        if (floats) ({ model, trend, shares } = regrid(model, cells, from, trend));
+        const origin = copy(model);
+        if (trend && trend.cells === model.dm.length) goOn(model, trend, step / trend.dt, from);
         // the shells as they were, at their new composition, for the heat they give off
         const previous = heat === 'entropy' ? { lnT: begin.lnT, lnP: Float64Array.from(d.cell, c => Math.log(c.P)) }
-            : { rho: Float64Array.from(begin.lnRho, Math.exp), u: new Float64Array(begin.dm.length), P: new Float64Array(begin.dm.length) };
+            : { rho: Float64Array.from(begin.lnRho, Math.exp), u: new Float64Array(N), P: new Float64Array(N), dm: begin.dm, lost: begin.M - model.M };
         const refresh = () => {
             if (heat === 'entropy') return;
             previous.rho.forEach((rho, k) => {
-                const old = physics.thermo(rho, Math.exp(begin.lnT[k]), model.X[k], model.C[k], model.O[k]);
-                previous.u[k] = old.u, previous.P[k] = old.P;
+                const was = physics.thermo(rho, Math.exp(begin.lnT[k]), matter[0][k], matter[1][k], matter[2][k]);
+                previous.u[k] = was.u, previous.P[k] = was.P;
             });
         };
         refresh();
-        // the step solved; failing that, halved, or reached by continuation in dt, whichever leads the race: the same step (its
-        // composition and mass as they are now) solved first for dt/64 from the structure at its start, which it hardly leaves,
-        // then for dt stretched back, each solve from the last solution. Newton cannot always jump to the end of a long step at
-        // once, though the step has a solution: a giant leaving the AGB, its envelope in thermal balance within days, stalled at
-        // steps of hours without it (see docs/numerics.md)
-        const structure = ['lnRho', 'lnT', 'lnR', 'L'], options = { previous, dt: step, maxIterations: 30, tolerance: 1e-8, ...newton, onIteration: (...now) => { work++; onIteration?.(...now); } };
-        const before = continued;
-        work = 0;
-        // only from the tip of the AGB on (its envelope below a tenth of the core), where it is needed: earlier, in a helium flash,
-        // steps reached so took a 1 Msun star down another path, to a failure the halved steps had never met
-        const tip = s.Xc < 1e-4 && s.Yc < 1e-4 && s.etac > 3 && history.at(-1).envelope < 0.1 * (s.M - history.at(-1).envelope);
-        const solveStep = () => {
-            try { return solve(model, options); } catch (error) {
-                if (!tip || !continuation || continuation !== 'always' && !race.way) throw error;
-                const set = from => structure.forEach(key => model[key].set(from[key])), copyOf = () => Object.fromEntries(structure.map(key => [key, model[key].slice()]));
-                set(begin);
-                let last = null, reached = 0, dtc = step / 64, factor = 2;
-                for (;;) {
-                    let iterations;
-                    try { ({ iterations } = solve(model, { ...options, dt: dtc })); } catch {
-                        set(last ?? begin);
-                        if (last) { factor = Math.sqrt(factor); if (factor < 1.05) throw error; dtc = Math.min(step, reached * factor); }
-                        else { dtc /= 4; if (dtc < step / 4096) throw error; }
-                        continue;
-                    }
-                    if (dtc >= step) {
-                        // a surface that went dark or swelled within the step is another branch of the equations, not its end: at
-                        // the peak of a helium flash it found one with 10⁻³ L☉ at the surface, the flash's heat held inside
-                        const N = model.dm.length, jump = Math.max(Math.abs(Math.log(model.L[N] / begin.L[N])), Math.abs(model.lnR[N] - begin.lnR[N]));
-                        if (!(jump < 0.5)) throw error;
-                        return continued++, { iterations }; // those of the last solve, which the next dt heeds
-                    }
-                    last = copyOf(), reached = dtc, factor = Math.min(4, factor * 1.5), dtc = Math.min(step, reached * factor);
-                }
-            }
+        // the composition of the floating cells: that of the matter now in them
+        const fill = () => {
+            const ends = bothEnds(model.dm, from), gather = gatherer(begin.dm, from, previous.lost, false);
+            ['X', 'C', 'O'].forEach((key, i) => {
+                const V = matter[i], surface = V[N - 1];
+                for (let k = from; k < model.dm.length; k++) model[key][k] = surface + gather(k, ends, model.dm[k], j => V[j] - surface) / model.dm[k];
+            });
         };
+        const options = { previous, float: floats ? { from, shares } : null, dt: step, maxIterations: 30, tolerance: 1e-8, ...newton, onIteration };
         let result;
         try {
-            result = solveStep();
+            result = solve(model, options);
             // then burn again from the start at the mean of the rates at both ends of the step, and solve once more: second order
             // in dt, so that a burning shell that moves out through the mesh within the step burns what it passes
             if (heun) {
-                const end = describe(model), averaged = end.cell.map((c, k) => {
-                    const b = d.cell[k], at = physics.burning(c.rho, c.T, b.X, b.C, b.O, c);
+                const end = describe(model), averaged = d.cell.map((b, k) => {
+                    if (k >= from) return rates[k]; // what little burns in a floating cell: other matter is in it by the end
+                    const c = end.cell[k], at = physics.burning(c.rho, c.T, b.X, b.C, b.O, c);
                     return rateCoefficients({ ...b, ...at }).map((v, i) => (v + rates[k][i]) / 2);
                 });
-                [model.X, model.C, model.O] = mix(burn(d.cell, averaged, step), model.dm, d.face, d.cell.map(c => c.T), physics.settings.overshoot);
+                matter = mixed(burn(d.cell, averaged, step));
+                ['X', 'C', 'O'].forEach((key, i) => { model[key] = floats ? model[key].map((x, k) => k < from ? matter[i][k] : x) : matter[i]; });
+                if (floats) fill();
                 refresh();
-                const again = solveStep();
+                const again = solve(model, options);
                 result = { iterations: result.iterations, total: result.iterations + again.iterations };
             }
+            if (floats) fill();
         } catch (error) {
             onFail?.(error, step / year, d, model);
-            model = begin, dt = step / 2, failures++, trend = null;
-            if (tip) judge(0, true);
+            // where the mesh floats, the first try after a failure still goes on from the trend, the next ones do not
+            model = begin, dt = step / 2, failures++, trend = floats && !stumbled ? went : null, stumbled = true;
             if (dt < 1e-6 * year) { reason = 'failed'; break; }
             continue;
         }
-        age += step, steps++;
-        if (tip) judge(step, continued > before);
-        trend = { cells: model.dm.length, dt: step, ...Object.fromEntries(['lnRho', 'lnT', 'lnR', 'L'].map(key => [key, Float64Array.from(model[key], (v, i) => v - begin[key][i])])) };
+        age += step, steps++, stumbled = false;
+        trend = trendOf(model, origin, step, floats);
         const next = describe(model), a = s, b = next.summary, ln = (p, q) => Math.abs(Math.log(q / p));
         // the next dt: each change against its allowance, at most 1.25 times the step just taken
         // the cores grow by at most coreStep of the mass, and the helium core by at most shellStep of the hydrogen-burning shell
@@ -326,11 +330,10 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
             grown('carbonCore') / coreStep, blown > 0 ? ln(begin.M - envelopeFrom, model.M - envelopeBase(model)) / 0.05 : 0,
             ln(a.Tc, b.Tc) / 0.01, ln(a.rhoc, b.rhoc) / 0.03, ln(a.Tmax, b.Tmax) / 0.01, ln(a.Lhelium + 1e-3 * a.L, b.Lhelium + 1e-3 * b.L) / 0.1);
         const surface = Math.max(ln(a.L, b.L) / 0.02, ln(a.R, b.R) / 0.02, ln(a.Teff, b.Teff) / 0.01), factor = c => Math.min(1.25, Math.max(0.3, 0.9 / Math.max(c, 1e-9)));
-        // past the asymptotic giant branch (an envelope of less than a hundredth of the core), the surface does not hold the step
-        // below a tenth of the thermal time of the envelope, G M M_env / R L: so thin an envelope swings in L and R within days, a
-        // pulsation that steps longer than it damp out. On the branch, the thermal pulses of a massive envelope need the short steps
-        const above = model.M - envelopeBase(model), envelope = above * G * model.M / (b.R * Rsun * b.L * Lsun);
-        const floor = b.Xc < 1e-4 && b.Yc < 1e-4 && above < 0.01 * (model.M - above) ? surfaceFloor * envelope : 0;
+        // the surface of an asymptotic giant, or of what becomes of it, does not hold the step below 0.03 of the time it would
+        // take to fall, √(R³ / GM): a thin envelope swings in L and R within days then, which a star in balance at all times
+        // cannot tell
+        const floor = floats ? 0.03 * Math.sqrt((b.R * Rsun) ** 3 / (G * model.M)) : 0;
         dt = Math.min(step * factor(inside), Math.max(step * factor(surface), Math.min(floor, 1.25 * step)), result.iterations > maxIterations ? 0.8 * step : Infinity);
         d = next, ignited ||= b.Xc < 1e-4 && b.Lhelium > 0.01 * b.L;
         history.push(record(age, step, result.iterations, d, state(d, model)));
@@ -341,10 +344,12 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
         // a cell would read as a burst of heat
         const flashing = history.at(-1).phase === 'helium flash' || b.Lhelium > b.L || b.Lhelium > 0.01 * b.L && ln(a.Lhelium, b.Lhelium) > 0.02;
         if (steps % remeshEvery === 0) {
-            const adjusted = mesh === 'global' ? { ...remesh(model, cells), changed: 1 } : refine(model, cells, { merge: mesh !== 'split', from: flashing ? b.heliumCore * model.M : 0 });
+            // where the mesh floats, the next step adjusts it, and the trend goes along
+            const adjusted = mesh === 'global' ? { ...remesh(model, cells), changed: 1 }
+                : refine(model, cells, { merge: mesh !== 'split', from: flashing ? b.heliumCore * model.M : 0, ...floats ? { upTo: from, trend } : {} });
             // a mesh with a cell that is not finite is dropped, and the step goes on from the old one
             const finite = adjusted.changed && ['lnRho', 'lnT', 'L'].every(key => adjusted[key].every(Number.isFinite)) && adjusted.lnR.every((x, i) => i === 0 || Number.isFinite(x));
-            if (finite) model = adjusted, d = describe(model), trend = null;
+            if (finite) ({ trend = null, ...model } = adjusted), d = describe(model);
         }
         if (steps % keepEvery === 0) {
             if (kept.push(snapshot()) > 2) kept.shift();
@@ -352,5 +357,5 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
         }
     }
     profile({ last: true });
-    return { M: Mstar, history, profiles: saved, reason, steps, failures, continued, settings: physics.settings, restart: kept[0] ?? null, state: snapshot() };
+    return { M: Mstar, history, profiles: saved, reason, steps, failures, settings: physics.settings, restart: kept[0] ?? null, state: snapshot() };
 };

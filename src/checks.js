@@ -7,20 +7,20 @@ import { G, Lsun, Msun, amu, k, year } from './constants.js';
 import { electronGas, electrons } from './electrons.js';
 import { differences, idealGas, sahaGas } from './eos.js';
 import { evolve, zamsStar } from './evolution.js';
-import { faceMasses } from './mesh.js';
+import { bothEnds, faceMasses, gatherer, regrid } from './mesh.js';
 import { frequency, radialModes } from './oscillations.js';
 import { createPhysics } from './physics.js';
 import { laneEmden } from './polytrope.js';
 import { henyey } from './polytropes.js';
 import { keeper } from './runs.js';
-import { describe, toutZAMS, work } from './star.js';
+import { describe, solve, toutZAMS, work } from './star.js';
 import { coolingStart, hurleyMS, leaving } from './tracks-report.js';
 
-// Checks of the model, `npm run checks [-- eos star ...]`: the solvers, the microphysics, static stars, the energy and the repeatability
-// of an evolution, the Sun with its oscillations, how the reports read a track, and the hard moments of a life (data/benches), each
-// from a model saved shortly before. The groups run side by side on worker threads. A check passes within its bound, which is what the
-// code reached when the check was written, with some room: a failure means that something has changed, for better or worse. The
-// program ends with 1 if any failed
+// Checks of the model, `npm run checks [-- eos star ...]`: the solvers, the microphysics, static stars, the floating mesh, the
+// energy and the repeatability of an evolution, the Sun with its oscillations, how the reports read a track, and the hard moments
+// of a life (data/benches), each from a model saved shortly before. The groups run side by side on worker threads. A check passes
+// within its bound, which is what the code reached when the check was written, with some room: a failure means that something has
+// changed, for better or worse. The program ends with 1 if any failed
 
 const groups = {
     // The two solvers on polytropes, whose structure is known
@@ -99,6 +99,24 @@ const groups = {
         }
     },
 
+    // The mesh that floats: what the matter brings along into new cells, and a star solved on a mesh told to be uneven
+    mesh: ({ below }) => {
+        let seed = 7;
+        const random = () => (seed = seed * 16807 % 2147483647) / 2147483647, cells = n => { const cuts = [0, ...Array.from({ length: n - 1 }, random).sort((a, b) => a - b), 1]; return Float64Array.from({ length: n }, (_, i) => cuts[i + 1] - cuts[i]); };
+        for (const smooth of [true, false]) {
+            const old = cells(60), now = cells(40), ends = bothEnds(now, 0), V = Array.from({ length: 60 }, random), gather = gatherer(old, 0, 0, smooth);
+            const sum = now.reduce((a, mass, k) => a + gather(k, ends, mass, j => V[j]), 0), all = V.reduce((a, v, j) => a + v * old[j], 0);
+            below(`matter moved from 60 cells into 40 others, ${smooth ? 'its heat, smooth' : 'its composition, even'} within the old cells: lost on the way`, Math.abs(sum / all - 1), 1e-14);
+        }
+        const physics = createPhysics({ X: 0.7, Z: 0.02 });
+        for (const [M, bound] of [[1, 1e-3], [5, 1e-4]]) {
+            const star = zamsStar(M, physics, 600), { summary: before, cell } = describe(star), from = cell.findIndex(c => c.q > 0.5), { model, shares } = regrid(star, 600, from, null);
+            solve(model, { float: { from, shares: shares.map(s => s * 0.5 * 4 ** random()) } }); // each cell half to twice as wide in ln P
+            const { summary: after } = describe(model);
+            below(`${M} Msun, the outer half of its mass on a floating mesh with cells up to 4 times wider than others: L and R off`, Math.max(Math.abs(after.L / before.L - 1), Math.abs(after.R / before.R - 1)), bound);
+        }
+    },
+
     // The heat of a shell squeezed in one step without any (along its adiabat, in the gas at the base of a giant's envelope): nothing
     // but Δu + ∫P dV may come out of it, however much it is squeezed
     heat: ({ below }) => {
@@ -116,13 +134,15 @@ const groups = {
     // An evolution: its energy adds up, and a run stopped and carried on repeats the run that went through
     evolution: ({ below, yes }) => {
         const physics = createPhysics({ X: 0.7, Z: 0.02, overshoot: 0.2 }), options = { cells: 400, until: 'dwarf', reimers: 0.3, blocker: 0.1 };
-        for (const [name, start, M, bound] of [['1 Msun on the main sequence', null, 1, 3e-6], ['1 Msun as a red giant', bench('red-giant')?.state, 1, 2e-4]]) if (start !== undefined) {
-            const { off, light } = budget(physics, M, { ...options, reimers: 0, blocker: 0, start }, start ? 15 : 40);
-            below(`${name}: the energy of the star against what it burns less what it shines, of its light`, off / light, bound);
+        for (const [name, start, steps, bound] of [['on the main sequence', null, 40, 3e-6], ['as a red giant', bench('red-giant')?.state, 15, 2e-4], ['leaving the asymptotic giant branch, on a floating mesh', bench('crossing')?.state, 15, 1e-4]]) if (start !== undefined) {
+            const { off, light } = budget(physics, 1, { ...options, reimers: 0, blocker: 0, start }, steps);
+            below(`1 Msun ${name}: the energy of the star against what it burns less what it shines, of its light`, off / light, bound);
         }
-        const whole = evolve(5, physics, { ...options, maxSteps: 40 }), first = evolve(5, physics, { ...options, maxSteps: 17 });
-        const { state, history } = JSON.parse(JSON.stringify({ state: first.state, history: first.history })), rest = evolve(5, physics, { ...options, maxSteps: 40, start: { ...state, history } });
-        yes('5 Msun stopped after 17 steps and carried on to 40 repeats the run through, digit for digit', JSON.stringify([whole.history, whole.state]) === JSON.stringify([rest.history, rest.state]));
+        for (const [name, M, start, stop, end] of [['5 Msun', 5, null, 17, 40], ['1 Msun on a floating mesh', 1, bench('crossing')?.state, 5, 12]]) if (start !== undefined) {
+            const whole = evolve(M, physics, { ...options, start, maxSteps: end }), first = evolve(M, physics, { ...options, start, maxSteps: stop });
+            const { state, history } = JSON.parse(JSON.stringify({ state: first.state, history: first.history })), rest = evolve(M, physics, { ...options, maxSteps: end, start: { ...state, history } });
+            yes(`${name} stopped after ${stop} steps and carried on to ${end} repeats the run through, digit for digit`, JSON.stringify([whole.history, whole.state]) === JSON.stringify([rest.history, rest.state]));
+        }
     },
 
     // The files of a run: a star killed between two states, in the middle of writing a record, goes on as if nothing had happened
@@ -176,13 +196,14 @@ const groups = {
     }
 };
 
-// The hard moments of a life, a group each: a state kept shortly before one (data/benches/<name>.json.gz) and the steps that followed it
-// then. The star must get through as many steps, without failing much more often, and be at the end the star it was: L, R and Teff at
-// the same time after the state, within `within` of the bench (more where the star changes by the day)
+// The hard moments of a life, a group each: a state kept shortly before one (data/benches/<name>.json.gz) and the steps that
+// followed it then. The star must get through as many steps, without failing much more often or Newton's iterations converging
+// slower, and be at the end the star it was: L, R and Teff at the same time after the state, within `within` of the bench (more
+// where the star changes by the day)
 const folder = new URL('../data/benches/', import.meta.url).pathname;
 const bench = name => { const file = `${folder}${name}.json.gz`; return existsSync(file) ? JSON.parse(gunzipSync(readFileSync(file)).toString()) : undefined; };
 for (const file of existsSync(folder) ? readdirSync(folder).sort() : []) groups[file.replace('.json.gz', '')] = ({ below, yes }) => {
-    const { M, what, physics, options, state, after, failures, within } = bench(file.replace('.json.gz', ''));
+    const { M, what, physics, options, state, after, failures, iterations, within } = bench(file.replace('.json.gz', ''));
     const run = evolve(M, createPhysics(physics), { ...options, start: state, maxSteps: after.length }), then = run.history.slice(1).map(h => [h.dt, h.L, h.R, h.Teff]);
     const passed = list => list.reduce((sum, [dt]) => sum + dt, 0), common = Math.min(passed(then), passed(after));
     // ln L, ln R and ln Teff of a list of steps at a time after the state, linear between its steps
@@ -197,6 +218,7 @@ for (const file of existsSync(folder) ? readdirSync(folder).sort() : []) groups[
     const [a, b] = [at(then), at(after)];
     yes(`${what}: it takes its ${after.length} steps`, run.reason === 'maxSteps');
     below('steps that failed on the way', run.failures - (state.failures ?? 0), failures + 5);
+    below('Newton iterations of the first solve of a step, on average', run.history.slice(1).reduce((sum, h) => sum + h.iterations, 0) / after.length, 1.25 * iterations);
     below(`L, R and Teff ${text(common)} years later against the star it was then, the largest difference`, Math.max(...a.map((v, q) => Math.abs(v - b[q]))), within);
 };
 
@@ -207,18 +229,19 @@ const energy = (physics, { M, dm, lnRho, lnT, lnR, X, C, O }) => {
     for (let j = 0; j < N; j++) sum += dm[j] * physics.thermo(Math.exp(lnRho[j]), Math.exp(lnT[j]), X[j], C[j], O[j]).u - G * m[j + 1] * (j < N - 1 ? (dm[j] + dm[j + 1]) / 2 : dm[j] / 2) / Math.exp(lnR[j + 1]);
     return sum;
 };
-// over `steps` steps on one mesh: how much the energy of the star (at the composition of the end of each step) went apart from what it
-// burnt less what it shone, and its light
+// over `steps` steps, one at a time: how much the energy of the star went apart from what it burnt less what it shone, and its
+// light. The energy before a step is that of the composition after it: cell by cell where they are the same matter, and as it was
+// where the mesh floats, as next to nothing burns there
 const budget = (physics, M, options, steps) => {
-    let last = null, off = 0, light = 0;
-    const kept = m => ({ M: m.M, ...Object.fromEntries(['dm', 'lnRho', 'lnT', 'lnR', 'X', 'C', 'O'].map(key => [key, m[key].slice()])) });
-    evolve(M, physics, { ...options, maxSteps: steps, remeshEvery: Infinity, onStep: (h, n, model) => {
-        if (last) {
-            const dt = h.dt * year, gained = energy(physics, model) - energy(physics, { ...last, X: model.X, C: model.C, O: model.O });
-            off += Math.abs(gained - (h.nuclear * h.L + h.Lhelium - h.Lneutrino - h.L) * Lsun * dt), light += h.L * Lsun * dt;
-        }
-        last = kept(model);
-    } });
+    let { state } = options.start ? { state: options.start } : evolve(M, physics, { ...options, maxSteps: 0 }), off = 0, light = 0;
+    for (let i = 0; i < steps; i++) {
+        const before = state.model;
+        let after, h;
+        ({ state } = evolve(M, physics, { ...options, start: { ...state, history: undefined }, maxSteps: 1, onStep: (now, n, { M, ...model }) => { h = now, after = { M, ...Object.fromEntries(Object.keys(before).filter(key => key !== 'M').map(key => [key, model[key].slice()])) }; } }));
+        const same = before.dm.findIndex((x, j) => x !== after.dm[j]), burnt = Object.fromEntries(['X', 'C', 'O'].map(key => [key, before[key].map((x, j) => same < 0 || j < same ? after[key][j] : x)]));
+        const dt = h.dt * year, gained = energy(physics, after) - energy(physics, { ...before, ...burnt });
+        off += Math.abs(gained - (h.nuclear * h.L + h.Lhelium - h.Lneutrino - h.L) * Lsun * dt), light += h.L * Lsun * dt;
+    }
     return { off, light };
 };
 
