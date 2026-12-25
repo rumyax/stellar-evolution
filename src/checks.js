@@ -6,11 +6,11 @@ import { gunzipSync } from 'node:zlib';
 import { G, Lsun, Msun, Rsun, a, amu, c, k, sigma, year } from './constants.js';
 import { electronGas, electrons, exchange } from './electrons.js';
 import { differences, idealGas, sahaGas } from './eos.js';
-import { evolve, zamsStar } from './evolution.js';
+import { evolve, mix, overshooting, zamsStar } from './evolution.js';
 import { bothEnds, faceMasses, gatherer, regrid } from './mesh.js';
 import { frequency, radialModes } from './oscillations.js';
 import { opacityTables, tableOpacity } from './opacity.js';
-import { createPhysics } from './physics.js';
+import { createPhysics, hot } from './physics.js';
 import { laneEmden } from './polytrope.js';
 import { henyey } from './polytropes.js';
 import { keeper } from './runs.js';
@@ -110,18 +110,25 @@ const groups = {
         };
         near('the CNO cycle overtakes the pp chain at 100 g/cm³, MK, by the rate of ¹⁴N(p,γ) before 2004 and with all the oxygen in the cycle (textbooks: 17–18)', crossing(createPhysics({ X: 0.7, Z: 0.02, nitrogen: 3.2 }), cycle.all), 17.5, 0.05);
         near('and by the rate of today with carbon and nitrogen alone, as on the zero-age main sequence', crossing(physics, cycle.start), 20.0, 0.01);
-        // the grey atmosphere again, explicitly (Heun's rule) in 4000 steps of ln τ from 10⁻⁶
-        for (const [name, M, R, L, bound] of [['the Sun', 1, 1, 1, 4e-3], ['a red giant of 100 R☉', 1, 100, 1200, 4e-3], ['a star of 2 Msun', 2, 1.6, 17, 4e-3]]) {
+        // N_A⟨σv⟩ of ¹²C(α,γ)¹⁶O back from ε in a gas too thin to screen it
+        const carbon = [[0.1, 1.20e-20], [0.15, 4.08e-17], [0.2, 6.64e-15], [0.3, 3.73e-12]].map(([T9, rate]) => physics.burning(1e-4, T9 * 1e9, 0, 0.5, 0, 0, physics.state(1e-4, T9 * 1e9, 0, 0.5, 0)).carbon / (1e-4 * 0.5 * 0.48 / (48 * amu) * 7.162 * 1.602176634e-6) / rate);
+        below('the rate of ¹²C(α,γ)¹⁶O at 100, 150, 200 and 300 MK against the table of deBoer et al. (2017), off by', Math.max(...carbon.map(x => Math.abs(x - 1))), 0.02);
+        // the grey atmosphere again, explicitly (Heun's rule) in 4000 steps of ln τ from 10⁻⁶; on the hot nucleus of a planetary nebula
+        // the light could hold more than the whole weight, and holds 95% of it, coming to that from 90% on and from 80 000 to 100 000 K
+        for (const [name, M, R, L, bound] of [['the Sun', 1, 1, 1, 4e-3], ['a red giant of 100 R☉', 1, 100, 1200, 4e-3], ['a star of 2 Msun', 2, 1.6, 17, 4e-3], ['a nucleus of 0.84 Msun at 164 000 K', 0.84, 0.16, 16600, 6e-3], ['one of 90 000 K', 0.84, 0.582, 20000, 1e-3]]) {
             const g = G * M * Msun / (R * Rsun) ** 2, Teff = (L * Lsun / (4 * Math.PI * sigma * (R * Rsun) ** 2)) ** 0.25, light = sigma * Teff ** 4 / c, n = 4000, h = Math.log(2 / 3 / 1e-6) / n;
-            const push = (tau, P) => { const T = Teff * (0.75 * (tau + 2 / 3)) ** 0.25, rho = physics.density(P + a * T ** 4 / 3, T, 0.7); return tau * (g / physics.opacity(rho, T, 0.7) - light); };
+            const push = (tau, P) => { const T = Teff * (0.75 * (tau + 2 / 3)) ** 0.25, rho = physics.density(P + a * T ** 4 / 3, T, 0.7), weight = g / physics.opacity(rho, T, 0.7), could = light / weight, may = could < 0.9 ? could : 0.95 - Math.max(0, 1 - could) ** 2 / 0.2; return tau * weight * (1 - could - hot(Teff) * (may - could)); };
             let P = 1e-6 * g;
             for (let i = 0; i < 50; i++) P = Math.sqrt(P * push(1e-6, P)); // the pressure at its top
             for (let i = 0; i < n; i++) { const now = push(1e-6 * Math.exp(i * h), P); P += h / 2 * (now + push(1e-6 * Math.exp((i + 1) * h), P + h * now)); }
-            below(`the pressure at the photosphere of ${name} against an atmosphere integrated 170 times finer, off by`, Math.abs(physics.photosphere(M * Msun, R * Rsun, L * Lsun, 0.7).P / (P + a * Teff ** 4 / 3) - 1), bound);
+            below(`the pressure of the gas at the photosphere of ${name} against an atmosphere in steps 80 times finer, off by`, Math.abs((physics.photosphere(M * Msun, R * Rsun, L * Lsun, 0.7).P - a * Teff ** 4 / 3) / P - 1), bound);
         }
+        const held = (could, hot) => 4 * 0.98 * physics.gradient(could / (4 * 0.98), 1, { P: 1, T: 1e5, rho: 1e-9, kappa: 1, cP: 1e9, delta: 1, beta: 0.02, g: 1e5, hot });
+        near('the share of its weight that the light holds of a layer under the photosphere of a hot star, where it could hold 0.95', held(0.95, 1), 0.9375, 1e-12);
+        near('of one where it could hold 1.3, on a star of 90 000 K, halfway to a hot one', held(1.3, hot(9e4)), 1.125, 1e-12);
     },
 
-    // Static stars: against Tout et al. (1996), the virial theorem, the energy they make against the light, convergence with the mesh
+    // Static stars: L and R as when this was written (beside those of Tout et al. 1996), convergence with the mesh, the virial theorem
     star: ({ below, near }) => {
         const physics = createPhysics({ X: 0.7, Z: 0.02 });
         for (const [M, L, R] of [[1, 0.7393, 0.9042], [5, 550.4, 2.540]]) {
@@ -154,9 +161,11 @@ const groups = {
         }
     },
 
-    // The heat of a shell squeezed in one step without any (along its adiabat, in the gas at the base of a giant's envelope): nothing
-    // but Δu + ∫P dV may come out of it, however much it is squeezed
-    heat: ({ below }) => {
+    // The heat of the shells. Squeezed in one step without any (along its adiabat, in the gas at the base of a giant's envelope):
+    // nothing but Δu + ∫P dV may come out of a shell, however much it is squeezed. And its order in the step: a white dwarf cooled
+    // over the same time in 4, 8 and 16 steps, short and long ones in turn (a half and one and a half of their mean), the error of
+    // the second order falling fourfold as they are halved
+    heat: ({ below, near }) => {
         const gas = sahaGas(0.02), rho0 = 1e-8, T0 = 2e5, before = gas.state(rho0, T0, 0.7);
         for (const [squeeze, bound] of [[1.01, 1e-8], [10, 1e-4], [300, 1e-3]]) {
             // T along the adiabat, d ln T = (Γ₁ − χρ)/χT d ln ρ, by the midpoint rule
@@ -166,14 +175,48 @@ const groups = {
             const after = gas.state(Math.exp(r), Math.exp(t), 0.7), done = work(after.P, Math.exp(r), before.P, rho0), gained = after.u - before.u;
             below(`gas of 2·10⁵ K and 10⁻⁸ g/cm³ squeezed ${squeeze} times in a step without heat: the heat that seems to come out, of the work`, Math.abs((gained + done) / done), bound);
         }
+        const cool = bench('white-dwarf');
+        if (!cool) return;
+        const physics = createPhysics(cool.physics), [few, more, most] = [4, 8, 16].map(n => {
+            let { state } = cool, L;
+            for (let i = 0; i < n; i++) ({ state } = evolve(cool.M, physics, { ...cool.options, start: { ...state, clock: [state.clock[0], (i % 2 ? 1.5 : 0.5) * 2.4e5 / n * year, state.clock[2]] }, maxSteps: 1, remeshEvery: Infinity, onStep: h => L = h.L }));
+            return L;
+        });
+        near('a white dwarf after 240 000 years in 4, 8 and 16 steps: the first change of its light over the second', (few - more) / (more - most), 4, 0.15);
+    },
+
+    // Mixing by convection: how far cores mix beyond their edge, by the mass of the star and what it burns; matter mixed in random
+    // zones, none of it lost or made; and the thin skin above a zone that comes near the surface
+    mixing: ({ below, near, yes }) => {
+        for (const [M, Xc, H] of [[1.2, 0.5, 0], [1.6, 0.5, 0.1], [2, 0.5, 0.2], [10, 0.5, 0.2], [1, 0, 0.2]])
+            near(`the core of a star of ${M} Msun that burns ${Xc ? 'hydrogen' : 'helium'} mixes on, in pressure scale heights (and 1)`, 1 + overshooting(0.2, M, { Xc }), 1 + H, 1e-12);
+        let seed = 5, worst = 0;
+        const random = () => (seed = seed * 16807 % 2147483647) / 2147483647, list = (n, f) => Float64Array.from({ length: n }, f);
+        for (let t = 0; t < 2000; t++) {
+            const n = 5 + Math.floor(30 * random()), edge = Math.floor(n * random()), dm = list(n, () => 10 ** (-3 * random())), M = dm.reduce((a, b) => a + b, 0), X = list(n, (_, k) => k < edge ? 0 : random());
+            let q = 0;
+            const face = Array.from({ length: n - 1 }, (_, k) => ({ q: q += dm[k] / M, r: (k + 1) / n, hp: 0.3 * random(), gradRad: random(), gradAd: 0.4 })), total = V => V.reduce((sum, x, k) => sum + x * dm[k], 0);
+            worst = Math.max(worst, Math.abs(total(mix([X], dm, face, list(n, () => 10 ** (5 + 4 * random())), t % 2 ? 0.5 : 0)[0]) / (total(X) || 1) - (total(X) ? 1 : 0)));
+        }
+        below('hydrogen lost or made in 2000 stars of random cells and convective zones, half of them overshooting', worst, 1e-14);
+        const dm = [0.95, 0.04905, 6.5e-4, 3e-4], face = [0, 1, 0].map((convective, k) => ({ q: [0.95, 0.99905, 0.9997][k], r: k, hp: 0, gradRad: convective, gradAd: 0.4 })), surface = (X, T) => mix([Float64Array.from(X)], dm, face, [1e8, 1e7, T, 1e4])[0][3];
+        yes('a convective envelope with X = 0.68 takes in the thin skin of 0.70 above it', surface([0, 0.68, 0.68, 0.7], 1e5) < 0.681);
+        yes('the zone of a helium flash that comes near the hydrogen of a white dwarf, or into it, does not', surface([0, 0, 1e-3, 0.7], 1e5) === 0.7 && surface([0, 0, 0.69, 0.7], 4e7) === 0.7);
+        // a flash in cells 1 and 2, its top under the hydrogen, and a zone that joins cells 3 and 4 of it
+        const above = still => mix([Float64Array.of(0, 0, 0, 0.2, 0.6, 0.7)], [0.9, 0.05, 0.0498, 1e-4, 1e-4, 1e-4], [0, 1, 0, 1, 0].map((convective, k) => ({ q: [0.9, 0.95, 0.9998, 0.9999, 0.99999][k], r: k, hp: 0, gradRad: convective, gradAd: 0.4 })), [1e7, 2e8, 1e8, 2e7, 1e7, 1e5], 0, false, still)[0];
+        yes('told to keep the hydrogen still, as over a flash right under it, mixing leaves it alone, and else it mixes it', above(true)[3] === 0.2 && above(true)[4] === 0.6 && Math.abs(above(false)[3] - 0.4) < 1e-12);
     },
 
     // An evolution: its energy adds up, and a run stopped and carried on repeats the run that went through
     evolution: ({ below, yes }) => {
-        const physics = createPhysics({ X: 0.7, Z: 0.02, overshoot: 0.2 }), options = { cells: 400, until: 'dwarf', reimers: 0.3, blocker: 0.1 };
-        for (const [name, start, steps, bound] of [['on the main sequence', null, 40, 3e-6], ['as a red giant', bench('red-giant')?.state, 15, 2e-4], ['leaving the asymptotic giant branch, on a floating mesh', bench('agb-tip')?.state, 15, 2e-4]]) if (start !== undefined) {
-            const { off, light } = budget(physics, 1, { ...options, reimers: 0, blocker: 0, start }, steps);
-            below(`1 Msun ${name}: the energy of the star against what it burns less what it shines, of its light`, off / light, bound);
+        const physics = createPhysics({ X: 0.7, Z: 0.02, overshoot: 0.2 }), options = { cells: 400, until: 'dwarf', reimers: 0.1, blocker: 0.1 };
+        // the last one in steps far shorter than its surface could fall, in which heat that a layer owes and the code forgets would
+        // show as a tenth of the light. Its mesh is that of its bench, as one that is made anew shows in such steps, too
+        const shorter = ({ clock: [age, dt], ...state }, f) => ({ ...state, clock: [age, f * dt, 0] }), bright = bench('bright')?.state;
+        for (const [name, M, start, steps, bound, cells] of [['1 Msun on the main sequence', 1, null, 40, 3e-6], ['1 Msun as a red giant', 1, bench('red-giant')?.state, 15, 2e-4], ['1 Msun leaving the asymptotic giant branch, on a floating mesh', 1, bench('agb-tip')?.state, 15, 2e-4],
+            ['2 Msun as it brightens after a thermal pulse, in steps of days', 2, bright && shorter(bright, 2e-3), 10, 1e-2, 600]]) if (start !== undefined) {
+            const { off, light } = budget(physics, M, { ...options, cells: cells ?? options.cells, reimers: 0, blocker: 0, start }, steps);
+            below(`${name}: the energy of the star and what its layers owe against what it burns less what it shines, of its light`, off / light, bound);
         }
         for (const [name, M, start, stop, end] of [['5 Msun', 5, null, 17, 40], ['1 Msun on a floating mesh', 1, bench('crossing')?.state, 5, 12]]) if (start !== undefined) {
             const whole = evolve(M, physics, { ...options, start, maxSteps: end }), first = evolve(M, physics, { ...options, start, maxSteps: stop });
@@ -274,25 +317,30 @@ for (const file of existsSync(folder) ? readdirSync(folder).sort() : []) groups[
     below(`L, R and Teff ${text(common)} years later against the star it was then, the largest difference`, Math.max(...a.map((v, q) => Math.abs(v - b[q]))), within);
 };
 
-// the energy of a star, heat and gravity, erg
-const energy = (physics, { M, dm, lnRho, lnT, lnR, X, C, O }) => {
+// the energy of a star, heat and gravity, with the heat its layers owe, erg
+const energy = (physics, { M, dm, lnRho, lnT, lnR, X, C, O, owed }) => {
     const { m } = faceMasses(dm, M), N = dm.length;
     let sum = 0;
-    for (let j = 0; j < N; j++) sum += dm[j] * physics.thermo(Math.exp(lnRho[j]), Math.exp(lnT[j]), X[j], C[j], O[j]).u - G * m[j + 1] * (j < N - 1 ? (dm[j] + dm[j + 1]) / 2 : dm[j] / 2) / Math.exp(lnR[j + 1]);
+    for (let j = 0; j < N; j++) sum += dm[j] * (physics.thermo(Math.exp(lnRho[j]), Math.exp(lnT[j]), X[j], C[j], O[j]).u + owed[j]) - G * m[j + 1] * (j < N - 1 ? (dm[j] + dm[j + 1]) / 2 : dm[j] / 2) / Math.exp(lnR[j + 1]);
     return sum;
 };
-// over `steps` steps, one at a time: how much the energy of the star went apart from what it burnt less what it shone, and its
-// light. The energy before a step is that of the composition after it: cell by cell where they are the same matter, and as it was
-// where the mesh floats, as next to nothing burns there
+// over `steps` steps, one at a time: how much the energy of the star went apart from what its layers paid into its light, with how
+// much its light went apart from that and what it burnt, and its light. The energy before a step is that of the composition after
+// it: cell by cell where they are the same matter, and as it was where the mesh floats, as next to nothing burns there
 const budget = (physics, M, options, steps) => {
-    let { state } = options.start ? { state: options.start } : evolve(M, physics, { ...options, maxSteps: 0 }), off = 0, light = 0;
+    let { state } = evolve(M, physics, { ...options, maxSteps: 0 }), off = 0, light = 0;
     for (let i = 0; i < steps; i++) {
         const before = state.model;
         let after, h;
         ({ state } = evolve(M, physics, { ...options, start: { ...state, history: undefined }, maxSteps: 1, onStep: (now, n, { M, ...model }) => { h = now, after = { M, ...Object.fromEntries(Object.keys(before).filter(key => key !== 'M').map(key => [key, model[key].slice()])) }; } }));
         const same = before.dm.findIndex((x, j) => x !== after.dm[j]), burnt = Object.fromEntries(['X', 'C', 'O'].map(key => [key, before[key].map((x, j) => same < 0 || j < same ? after[key][j] : x)]));
-        const dt = h.dt * year, gained = energy(physics, after) - energy(physics, { ...before, ...burnt });
-        off += Math.abs(gained - (h.nuclear * h.L + h.Lhelium - h.Lneutrino - h.L) * Lsun * dt), light += h.L * Lsun * dt;
+        const dt = h.dt * year, gained = energy(physics, after) - energy(physics, { ...before, ...burnt }), { m } = faceMasses(after.dm, after.M);
+        let paid = 0, paying = 0; // the mean over the step, and at its end
+        after.owed.forEach((owed, j) => {
+            const rate = owed / Math.sqrt(Math.exp(3 * after.lnR[j + 1]) / (G * m[j + 1]));
+            paying += after.dm[j] * rate, paid += after.dm[j] * (Number.isNaN(after.gave[j]) ? rate : after.gave[j]);
+        });
+        off += (Math.abs(gained / dt + paid) + Math.abs((h.L - h.nuclear * h.L - h.Lhelium + h.Lneutrino) * Lsun - paying)) * dt, light += h.L * Lsun * dt;
     }
     return { off, light };
 };

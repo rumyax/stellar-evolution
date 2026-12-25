@@ -10,7 +10,7 @@ no difference or made things worse, kept here so they are not tried again blindl
 - **Slow Newton, 10–16 iterations a step.** Three causes: L corrections were measured against L itself, which is ~0 in a
   degenerate core; L was damped like the logs, so a burning shell passing through a cell took many iterations; each step started
   from the last model. Fixes: L measured against at least a tenth of the surface L; L not damped (it enters the equations
-  linearly); the start extrapolated from the change over the last step (as MESA does). Now 3–6 iterations.
+  linearly); the start extrapolated from the change over the last step (as MESA does). Now 3–7 iterations.
 - **Noise-limited convergence in short steps** (stage 4). With dt of hours, ε_grav = −(Δu + P̄Δ(1/ρ))/dt turns the last digits
   of the equation of state (~10⁻¹² of u) into ~10⁻³ L☉ per cell, and Newton stalled with corrections of ~10⁻⁵ of L. Fix: L
   converges to 10⁻⁴ of itself (scale ×10⁴); the logs still to 10⁻⁸.
@@ -22,6 +22,15 @@ no difference or made things worse, kept here so they are not tried again blindl
   rounds before, as large as then, is halved. The same unknown it must be: where an ionization front moves out by two or three
   cells a round, the corrections are alike as well, and halving them would only hold it back. For such fronts Newton has 60
   rounds now instead of 30.
+- **Noise taken for failure** (2026-12-25). Where light holds up nearly all of an envelope, Newton converged as it should, in
+  4–5 rounds, and then the corrections of the places of the floating faces jittered at 10⁻⁷–3·10⁻⁶, above the tolerance of 10⁻⁸,
+  until one fell below it by chance or the step failed: 7 Msun, near its end, took up to 60 rounds a step for that, and crawled.
+  Fix: a correction below 10⁻⁵ that no longer falls by half from round to round is what rounding leaves, and will do (on a
+  floating mesh only, where 10⁻⁵ is a thousandth of the mass of a cell; of L no more than a thousandth will do). 7 Msun got
+  through 5.3 years of its life a minute instead of 0.6. Most stars never need it.
+- **Hopeless rounds** (2026-12-25). A step that fails took all its 60 rounds, six seconds of computing. Now five corrections
+  above 1 in a row after the twentieth round end it. In trials with 2, 5 and 7 Msun at their worst that gave up all the steps that
+  failed in the end, none that converged, and spared a third to a half of all rounds.
 
 ## Equation of state and tables
 
@@ -52,10 +61,12 @@ do it, burnt too much hydrogen in its center and as a giant of 7 R☉ was 120–
 - **The photosphere by its own κ.** P = ⅔ g/κ with the κ at τ = ⅔ stood for the weight of the whole atmosphere. Higher up there
   is less H⁻ and κ is far lower, so more gas lies above: 1.6 times the pressure in the Sun, up to 5 times in stars that leave
   the giants at 6000–8000 K. At a given α a star like the Sun came out 4.5% too large. The calibration made up for it on the Sun
-  with a larger α (1.93; 1.64 without it), which made the giants too hot. Fix: dP/dτ = g/κ integrated from τ = 10⁻³. The trapezoidal
-  rule with 24 steps in ln τ, implicit, is good to 0.3% over 500 stars of 0.3–30 Msun at all ages. Explicit steps will not do:
-  at the Eddington limit, where the gas holds next to nothing, they run away; there even this one is off, by half at the end of
-  5 Msun, where no static atmosphere holds.
+  with a larger α (1.93; 1.64 without it), which made the giants too hot. Fix: dP/dτ = g/κ integrated from τ = 10⁻³. The
+  trapezoidal rule with 24 steps in ln τ, implicit, is good to 0.3% over most of 500 stars of 0.3–30 Msun at all ages, to 0.5%
+  at 2800–3200 K and to 1.2% on giants below 2800 K. Explicit steps will not do: at the Eddington limit, where the gas holds
+  next to nothing, they run away. There even this one was off, by half at what then was the end of 5 Msun, where no static
+  atmosphere holds; since the light is let hold 95% of the weight at the most (Light that outweighs the star, below) it is good
+  to 0.5% at 164 000 K.
 - **κ interpolated in Z by its logarithm.** The metals add to κ in proportion, so between two tables κ itself is linear in Z and
   its logarithm is not: told from Z = 0.01 and 0.03, κ at 0.02 came out 10% too low at 2 MK, against 1%. At the Z of the Sun
   that took 2.7% off κ at the base of its convective zone. Fix: the mean of κ, in `opacity.js` and in `physics.js`. It is better
@@ -98,7 +109,8 @@ white dwarf and of 4 Msun on the AGB:
   dictionary, and averaging two cells onto a face took 14% of a step. Made by one literal it takes 1%.
 - **Opacity tables read six times**, once for every Z of the grid, 2.5 s for each thread; read once, 0.3 s.
 - The memory of a thread is mostly garbage of the states of cells, which V8 lets grow: a young generation of 16 MB
-  (`resourceLimits` in `pool.js`) keeps a thread near 100 MB instead of 180, for 4% of the time.
+  (`resourceLimits` in `pool.js`) saves 80 MB of 180 a thread, for 4% of the time (in the longer runs of today a thread comes to
+  some 200 MB).
 
 ## The mesh
 
@@ -111,18 +123,18 @@ white dwarf and of 4 Msun on the AGB:
   change a step, to soften the mesh catching up after a flash, starved the burning shell: `refine` goes from the center out, so
   the cap was spent on the core and the shell went unresolved; L jumped by percents. Removed; the hold below does the job.
 - **Refining during a flash** (stage 4): with steps of hours, the error of interpolating a split cell in the burning zone (ε ∝
-  T⁴⁰) read as a burst of heat, and a step failed every few steps (with the mesh frozen, 2 failures in 80 steps).
-  Fix: the mesh of the helium core is held while the phase is 'helium flash', while L_He > L, or while L_He (above 1% of L)
-  changes by more than 2% a step. Holding the whole star instead failed after the flash: the envelope shrinks from 190 to
-  10 R☉ in a few thousand years and its cells must follow.
+  T⁴⁰) read as a burst of heat, and a step failed every few steps (with the mesh frozen, 2 failures in 80 steps). Fix: the mesh
+  of the helium core is held while the phase is 'helium flash', while L_He > L, or while L_He (above 1% of L) changes by more
+  than 2% a step. Holding the whole star instead failed after the flash: the envelope shrinks from 200 to 30 R☉ in five thousand
+  years, and to 10 in 40 000–50 000, and its cells must follow.
 - **The 0.9 Msun flash** failed at its peak in the envelope (block ~768, ln ρ), which is still refined then. The mesh had no
-  part in it: solved on 2026-12-24 by the pace of the heat (The helium flash, below). Tried before in stage 5 from a snapshot:
+  part in it: solved on 2026-12-24 by the delay of the heat (The helium flash, below). Tried before in stage 5 from a snapshot:
   the stage-5 code (ln κ in the mesh, local interpolation) and, on top, holding the whole mesh while L_He > L both fail the same
   way: at L_He ≈ 2·10⁹ L☉ the surface L jumps by 15% within a step of hours, which no flash can do to the surface of a red giant
   in that time, then Newton fails in the outermost blocks (and an opacity lookup meets NaN).
 - **The mesh full on the AGB** (stage 5): `refine` kept the mesh under twice `cells`; the thermal pulses leave steps of
   composition below the hydrogen shell that each hold cells, the cap was reached, and the base of the envelope got none. Now 4
-  times `cells` (the Sun's post-AGB models hold ~1500 cells).
+  times `cells` (the Sun's post-AGB models held ~1500 cells then, on the floating mesh 800–950).
 - **The opacity peaks had no cells** (stage 5): the iron bump at the base of a thin envelope (~1.5·10⁵ K) and hydrogen
   ionization (~10⁴ K) are steep in κ but not in P, T, ρ, so the mesh left them to one or two cells. ln κ is now a criterion.
 - **NaN at the surface of a white dwarf** (stage 5): a split cell was interpolated by the mass from the center, which near the
@@ -141,29 +153,41 @@ white dwarf and of 4 Msun on the AGB:
   measure Δ(core in Msun) / M.
 - **The 2 Msun ZAMS** did not converge on 600 cells from the 1.68 Msun model (convective zones come and go there). Fix: a step
   in mass that fails is halved.
+- **Helium out of nothing** (2026-12-25). Where the overshooting of a core that burns helium ended inside another convective
+  zone, the cell there belonged to both. Each zone was averaged by itself and written down in turn, the common cell twice, so
+  matter was not kept. It happened to 2, 2.5 and 3 Msun, in some twenty steps each, and gave them by an estimate up to 1–4% more
+  helium than they had. Now the next zone begins above the last cell mixed, and they burn helium in their centers for 0.7% and
+  1.6% longer and 1.7% shorter. `npm run checks -- mixing` holds what 2000 random stars are made of to the last digits.
 - ε_grav in the energy form and in the entropy form (−cP T (d ln T − ∇ad d ln P)/dt) gave the same red giant cores; the energy
   form is kept, as it holds however far a shell moves in a step.
+- **A dead shell that held the step** (2026-12-25). The core may grow by a quarter of the width of the burning shell a step,
+  between thermal pulses by an eighth. Toward the end of its second dredge-up the hydrogen shell of 7 Msun is out, 10⁻¹⁵ of the
+  light, and its envelope eats into the core by a cell a step, however short the step. With a quarter of the width of what was
+  left of the shell the steps went on; with an eighth they fell from 240 years to minutes within thirty steps, in a star that
+  hardly changed. Now, past the burning of helium in the center, the shell counts only as long as it makes a hundredth of the
+  light and the core grows.
 
 ## The helium flash (stage 4)
 
 What makes it go through: the core-mesh hold, L to 10⁻⁴, the step floor at 10⁻⁶ yr (steps reach ~10⁻⁴ yr at the peak), and the
-dt criterion on ln(L_He + 10⁻³ L) (10% a step). The flash and subflashes of the Sun take ~2100 steps.
+dt criterion on ln(L_He + 10⁻³ L) (10% a step). The flash and subflashes of the Sun take some 2000 steps.
 
-**A surface that ran away in short steps** (2026-12-24). With the photosphere mended, the Sun at the tip of the giant branch is
-larger and cooler, 218 R☉ and 2800 K. As its flash neared the peak and the steps went down to hours, the light of its surface
-ran from 2607 to 4260 L☉ within a day, and Newton failed; so did 1.2 Msun, as 0.9 Msun always had. The flash has no hand in it.
-In the same giant, 180 000 years before, with steps held at 2.5·10⁻⁴, 5·10⁻⁴ and 10⁻³ yr, a disturbance of the surface grows
-1.29, 1.84 and 11 times a step; at 2·10⁻³ yr it swings up and down and still grows, at 3·10⁻³ it dies out. That is what an
-implicit step makes, 1/(1 − γ dt), of one and the same mode that grows by a factor of e in 1/γ = 9.6 hours. It lives at
-4000–9000 K, 3–7·10⁻³ Msun under the surface, where hydrogen recombines and κ goes as T¹¹–T¹³: the layer that makes Mira stars
-pulsate. A real envelope of that size takes two months to fall and can only pulsate; a star in balance at all times follows at
-once. Long steps damp the mode, short ones let it loose.
+**A surface that ran away in short steps** (2026-12-24). With the photosphere mended, the Sun at the tip of the giant branch was
+larger and cooler, 218 R☉ and 2800 K (207 R☉ and 2880 K with the weaker wind of the next day). As its flash neared the peak and
+the steps went down to hours, the light of its surface ran from 2607 to 4260 L☉ within a day, and Newton failed; so did 1.2
+Msun, as 0.9 Msun always had. The flash has no hand in it. In the same giant, 180 000 years before, with steps held at 2.5·10⁻⁴,
+5·10⁻⁴ and 10⁻³ yr, a disturbance of the surface grows 1.29, 1.84 and 11 times a step; at 2·10⁻³ yr it swings up and down and
+still grows, at 3·10⁻³ it dies out. That is what an implicit step makes, 1/(1 − γ dt), of one and the same mode that grows by a
+factor of e in 1/γ = 9.6 hours. It lives at 4000–9000 K, 3–7·10⁻³ Msun under the surface, where hydrogen recombines and κ goes
+as T¹¹–T¹³: the layer that makes Mira stars pulsate. A real envelope of that size takes two months to fall and can only pulsate;
+a star in balance at all times follows at once. Long steps damp the mode, short ones let it loose.
 
-Fix: no layer gives off its heat faster than in the time it would take to fall, √(r³/Gm); in a shorter step it is spread over
-that time (`solve` in `star.js`). The peak comes out at 5.196·10⁹ L☉ with 0.015, 0.03, 0.1, 0.3 or all of that time, and the
-three hundred years after it the same to the fourth digit; 0.01 of it fails, as it should: 2/γ is 0.013 of the fall. A tenth
-would do for the flash, but not for the largest giants of the AGB (Envelopes that do not converge, below). A thermal pulse of
-1.5 and one of 2.5 Msun are the same whether it is 0.03 of the fall or all of it: healthy envelopes change over many falls.
+Fix: the heat of a layer goes into the light with a delay of the time it would take to fall, √(r³/Gm): what it gives off joins
+what it owes, and it pays that off at the rate owed / fall (`solve` in `star.js`). With such a delay τ the mode that grew as e^γt
+goes as γ / (1 − γτ), and dies out within a fall where γτ is as large as here, some 100. Slow changes do not notice. For a day the
+rule was simpler, no layer gives off its heat faster than within a fall, and in a shorter step the rest of the heat was gone (Heat
+that went nowhere, below). With either the peak comes out at 5.196·10⁹ L☉; so it did with 0.015, 0.03, 0.1 and 0.3 of the fall,
+and the three hundred years after it the same to the fourth digit, while 0.01 of it failed, as it should: 2/γ is 0.013 of the fall.
 *Tried, not kept*: inertia in the equation of balance, r̈ = (r − r₀)/dt² for a layer that starts from rest. The radius stands
 still then, but the layer flares up where it is, by a factor of e in four hours, and the steps fail.
 
@@ -175,9 +199,15 @@ still then, but the layer flares up where it is, by a factor of e in four hours,
 - **The skin rule on a white dwarf** (stage 5): its whole hydrogen layer is ~3·10⁻⁴ of the mass, so a thin convective zone at 70
   000 K just under it (q = 0.99971) counted as reaching the surface and mixed the layer with the helium below, again and again:
   the surface fell from X = 0.52 to 0.43. Now the skin is mixed only if it holds less mass than the zone.
+- **The skin rule in a late helium flash** (2026-12-25). The zone of such a flash outweighs the hydrogen layer forty times, and
+  once its top came within 10⁻³ of the surface, that rule mixed the whole layer with the tail of hydrogen under it, though all
+  but 3·10⁻⁵ of the hydrogen still lay above the zone. The surface of 1 Msun fell from X = 0.68 to 0.40 in one step and its
+  light more than doubled; so it had been with the Sun and 0.9 Msun in the run of 2026-12-24, and with 1.5 Msun the day before.
+  Now the zone has to be cold at its top, below 10⁶ K, and to have the hydrogen of the surface there already, as a convective
+  envelope has.
 - **Blöcker's wind on red supergiants** (10, 15 Msun): it grows as L^3.7 and blew 9 Msun off 15 Msun in 13 000 years. It is
   meant for AGB stars: now only with a degenerate center (η > 3). On 1–3 Msun this changes nothing: wherever Blöcker exceeds
-  Reimers there, η_c ≥ 15.
+  Reimers there, from 1100–2800 L☉ on, η_c ≥ 12.
 
 ## Envelopes that do not converge
 
@@ -210,15 +240,17 @@ shells hold not a fixed mass but a fixed share of the fall of ln P, in which the
 cell by its share times a stretch, which is common to all and an unknown too. The cliff may go through the mass as far as it likes
 and stays in its cells. The matter flows through them, so each piece of it gives off its heat from the state of the old cell it
 was in. The idea is Eggleton's (1971), whose mesh floats through the whole star; here it floats as far down as the matter is that
-of the envelope, to 10⁻³ in X, C and O, or to 0.05 where it is colder than 10⁷ K, so that the flow blurs nothing that burns. Cells
+of the envelope, to 10⁻³ in X, C and O, or to 0.05 where it is colder than 10⁷ K, so that the flow blurs nothing that burns
+(farther since 2026-12-25: Steps of composition in the cliff, and Helium on the cliff, below). Cells
 are still split and merged, but along ln P and only in the first guess of a step: the heat is told from the model before on its
 own mesh, so a split costs nothing.
 
-Newton converges quadratically there, in 4–7 iterations. The energy of the star adds up within 4·10⁻⁴ of its light, through a late
-helium flash too (0.2–0.6% in the worst states: 5 Msun losing its last envelope, a loop of 1.5 Msun with an uneven one), where the
-old mesh left 0.2–9% past the tip. The number of cells hardly matters: on 600 and on 1200, 2 Msun takes 0.76 kyr from an envelope
-of 1% to 7080 K, and 4.80 kyr more to its hottest point. And where the old mesh worked, the two agree: the next thermal pulse of 1
-Msun comes 0.3–0.5% sooner on the floating one, as strong and on the same core, and its late flash 71.8 kyr after that state, as
+Newton converges quadratically there, in 4–7 iterations. The energy of the star added up within 4·10⁻⁴ of its light, through a
+late helium flash too (0.2–0.6% in the worst states: 5 Msun losing its last envelope, a loop of 1.5 Msun with an uneven one;
+since the heat is owed and of second order it is within 10⁻⁴ for 1 Msun leaving the branch), where the old mesh left 0.2–9% past
+the tip. The number of cells hardly matters: on 600 and on 1200, 2 Msun took 0.76 kyr in that trial from an envelope of 1% to
+7080 K, and 4.80 kyr more to its hottest point. And where the old mesh worked, the two agree: the next thermal pulse of 1 Msun
+comes 0.3–0.5% sooner on the floating one, as strong and on the same core, and its late flash 71.8 kyr after that state, as
 against 71.7 kyr when the mesh floats from the tip only.
 
 What it took to get there:
@@ -254,39 +286,100 @@ What it took to get there:
   29 000 L☉ every 9 days, the steps following it at minutes, while such a star takes 120 days to fall. A star in balance at all
   times cannot tell what happens faster than that, so its surface no longer holds the step below 0.03 of √(R³/GM). (Before, past
   the AGB, there was a floor by the thermal time of the envelope. It did not act here and does nothing elsewhere on the floating
-  mesh.)
+  mesh.) 2.5 Msun had a thermal pulse right after it left the branch and burnt helium then, its hydrogen shell out. At 5900–6500
+  K, with 7·10⁻⁵ Msun of envelope left, its light swung by a tenth to a fifth and its radius between 70 and 98 R☉ within weeks,
+  while its fall takes three of them, and it made a year of its way in a hundred steps, with two centuries to go. For such a
+  star the floor is one fall since 2026-12-25: the swings stay, a year takes ten steps, and none fails. 2 Msun swung the same
+  way as a giant after its late flash.
 - *Tried, not kept*: shortening each correction until the next one comes out smaller (the natural monotonicity test of Deuflhard).
   It helped where the digits were lost, and failed at the edges of the convective zones of the thermal pulses, where a whole
   correction jumps over the bend in ∇ and a shortened one stays before it. Masses changed by factors instead of sums, and 900 or
   1200 cells: no gain.
 
-**The largest giants** (2026-12-24). With the photosphere mended, 3–5 Msun swell to 620–900 R☉ at 2450–2600 K in the bright
+**The largest giants.** With the photosphere mended (2026-12-24), 3–5 Msun swell to 620–900 R☉ at 2450–2600 K in the bright
 decades after a thermal pulse, with 0.9–1.3 Msun of envelope left, and there they stopped. Such envelopes hardly hold: the
-square of the frequency of the fundamental mode, 1.6 GM/R³ for the Sun at the tip of the giant branch, is down to 0.03–0.09 of
-it. Other codes stop at the same place, over the energy that recombining hydrogen gives off (Lau et al. 2012; Rees & Izzard
-2024, who damp it in MESA). In balance at all times 4 Msun swung between 8000 and 30 000 L☉, up and down within two years. Three
-things got the stars through:
-- the heat of a layer spread over no less than the time of its fall (The helium flash, above). With 0.03 of that time the swings
-  grew until Newton failed, with a tenth of it they went on, with all of it there are none
+square of the frequency of the fundamental mode, σ², was 1.6 GM/R³ for the Sun at the tip of the giant branch, and down to
+0.03–0.09 of it there. Other codes stop at the same place, over the energy that recombining hydrogen gives off (Rees & Izzard
+2024, who damp it in MESA) or at the opacity peak of iron (Lau et al. 2012). In balance at all times 4 Msun swung between 8000
+and 30 000 L☉, up and down within two years. What got the stars through:
+- the heat of a layer taken over no less than the time of its fall, the rule of 2026-12-24. With 0.03 of a fall the swings grew
+  until Newton failed, with a tenth of it they went on, with all of it there are none
 - a mesh that rests. Some steps failed whatever their length: the splitting and merging of cells at the opacity peak of iron,
   done at the start of a step, was more than Newton could make up, and half the step met with the same cells. So a failed step
   is tried once more as it was, with the cells left alone, and they stay so for ten steps
-- a pace that gives way. Layers that take a whole fall to give off their heat do not feel a step shorter than that, so halving
-  it helped no more. Now each halving of a failed step halves the least time for the heat as well, down to 1/32 of the fall, and
-  it grows back by a quarter a step
 
-With these, of 2–5 Msun two or three still stop on the branch, where the square of that frequency falls through zero: there no
-star in balance is stable any more (problem 1 of [roadmap.md](roadmap.md)). Which of them hangs on when their pulses fall. In
-the first run it was 3 Msun with 0.64 Msun of envelope left, at −0.14 GM/R³, 4 Msun with 0.41, and 2.5 Msun swinging on its last
-0.05. In the next, with the exchange energy in the gas, these three got through, 4 Msun with the square down to −0.05 for a
-while. But 2 Msun had a strong pulse on its last 0.45 Msun: the square passes zero as it swells through 560 R☉ at 9200 L☉, is
-−0.13 at 620 R☉, and there three other tries, begun shortly before with a step half as long, a fifth shorter or a quarter
-longer, ended as well. 5 Msun had one on its last 0.22 Msun and came down to 0.06, where the envelope jumped from 510 to 700 R☉
-within four weeks; tried four times more with other steps it failed sooner, twice swelling to 1300–1700 R☉ at 1700–1900 K.
+**Heat that went nowhere** (2026-12-25). In the runs with these two or three of 2–5 Msun still stopped on the branch, others
+each time: in the first 3 Msun with 0.64 Msun of envelope left, 4 with 0.41 and 2.5 on its last 0.05; in the next these got
+through, but 5 Msun stopped on its last 0.06, and 2 Msun failed on a strong pulse with 0.45 Msun left, as it swelled past 640
+R☉, and three more tries with other steps failed at the same place. σ² had fallen below zero there, and it seemed to be physics:
+an envelope that no balance can hold. But the radii gave it away. That of 5 Msun fell from 805 to 641 R☉ within 15 hours, a
+hundred times the speed of escape, and just before it had jumped, from 519 R☉, σ² had been +0.30 GM/R³, that of a stable star. A
+count of the heat, step by step, showed the rest. The rule of the day before took the heat of a layer over no less than its
+fall, so in a step of a hundredth of that it counted a hundredth of the heat and forgot the rest: in the steps of those jumps up
+to 55 times the light of the star. Over the last 39 years of that star it came to 1.4% of its light, too little to touch the
+cores, but the envelopes could move at no cost, and did.
+
+Now a layer owes what it has not passed on, and pays it off later (`owed`). 2 Msun then went through the pulse that had stopped it,
+from the same state and with three sequences of steps, up to 647 R☉ and back, lost its envelope on the next one and became a
+white dwarf of 0.597 Msun. For the first 300 years, up to where the old run began to jump, the two agree to 0.2% in L and R; a red
+giant and a cooling white dwarf are the same to 10⁻¹², the peak of the helium flash to 2·10⁻⁴. The energy of the star and what
+its layers owe add up in steps far shorter than the fall as in long ones: over ten steps of days, as 2 Msun brightens after a
+pulse, to 0.3% of the light, and to 11% if what is owed is forgotten (`npm run checks -- evolution`). That is told on a mesh that
+stands: in such steps cells split and merged show as well, as the energy of a star counted by cells hangs on the cells, by up to
+16% of the light where the mesh was just being made anew.
+*Gone with it*: the time of the heat cut by half with every failed step, which had got some stars through. With the heat kept as
+well, 2 Msun failed with it, after a jump from 630 to 470 R☉.
+
+**An envelope that no static model follows** (2026-12-25). 5 Msun, coming out of its last pulse with 0.21 Msun of envelope,
+still stuck at 578 R☉, its steps down to minutes. Newton asked for a change of ρ by e²⁰ in one cell of the cliff, at first sight
+of the new step, whatever its length, with or without the delay of the heat, with the cells split or left alone. At 2–6·10⁵ K,
+at the opacity peak of iron, ρ falls there from 9·10⁻⁶ to 2.5·10⁻⁹ g/cm³ between 0.19 and 1.4 R☉, the gas holds 2–4% of the
+pressure, and ρ hangs on the small difference between the light and what the gas can bear of it: the matrix is all but singular,
+which is how a sequence of static models ends. Lau et al. (2012) found it in a star of 8.5 Msun, and that it may throw the
+envelope off. So:
+- a giant that has failed more than ten times in steps below a thousandth of its fall, or more than 150 times since it was calm
+  last, goes back to the last calm state it kept, one between thermal pulses with no step failed in the 200 before, and throws
+  its envelope off from there: evenly within three falls, the last tenth at a rate that falls with what is left, and that rate
+  dies with the superwind, between pulsation periods of 100 and 50 days. In the last run 5 Msun stuck sooner, after its
+  thirteenth pulse, at 900 R☉ with 1.64 Msun of envelope. It got rid of 1.76 Msun that way, in 3.2 years and 200 steps, while 14
+  more failed, left the branch burning hydrogen and became a white dwarf. 4 Msun could do the same with 1.03 Msun in 200 steps,
+  but with the helium on the cliff mended (below) it no longer has to
+- it may do so if the envelope can leave by its own energy: heat, light and what the ions give as they recombine, against
+  gravity. Without its hot bottom, above 10⁶ K, that sum is −4·10⁴⁶ erg for 1 Msun at 300 L☉ on the giant branch and −3 to
+  −25·10⁴⁶ for 3–7 Msun early on the asymptotic one, but above zero through the thermal pulses: up to +0.1·10⁴⁶ for 1–1.2 Msun,
+  +0.4 for 1.5, +1.4 for 4 and +1.9 for 5 Msun. So it has to be, and tells nothing by itself: most stars with such envelopes go
+  on and lose them by their winds
+- *Tried*: from the state in which it was stuck the star did not come free at any rate; begun amid the bright decades, up to 200
+  steps before, it stuck again, 5 Msun with 0.12, 0.09, 0.05 or 0.03 of its 0.21 Msun left and 4 Msun with 0.73 of 1.02; at an even
+  rate down to the end the steps fell to seconds; and from a state in which a pulse was just beginning, 5 Msun left the branch
+  burning helium, at 25 000 L☉ and with 10⁻⁵ Msun of envelope, and crawled at 7400 K
+
+**Steps of composition in the cliff** (2026-12-25). In the last 10⁻⁴ Msun of an envelope the cliff may lie where X still
+changes, from 0.55 to 0.61 or from 0.32 to 0.62 in cells of 10⁻¹⁰ Msun. The mesh, which floats through matter alike to 0.05 in X
+below 10⁷ K, then ended above the cliff, and the cells below had to fall down it one by one again: 5 Msun stuck at 120 R☉ and
+6200 K, and at 6700 K once more, where a step of three hours did not converge in 100 rounds. Below 3·10⁶ K it floats through
+steps of up to 0.3 now, and in the last 10⁻³ Msun through any: the same step then took seven rounds.
+
+**Helium on the cliff** (2026-12-25). A strong thermal pulse lifts the layers under the envelope as well. The hydrogen shell
+goes out, the edge of the helium cools below 10⁷ K, and for some decades it lies on the cliff itself. The mesh floated above
+that edge only, and the helium went down the cliff in Lagrangian cells of 5·10⁻⁶ Msun, one after the other, each a hundredfold
+in ρ within a step. 4 Msun, at 820–940 R☉ with 1.02 Msun of envelope left, took 160 steps for eleven years there, 37 more
+failed, and then it stuck, also when it was let to throw its envelope off. It took two things to get it through:
+- the mesh floats on into the helium, down to 10⁷ K, if that is less than a thousandth of what floats already. The flow blurs the
+  edge over some 5·10⁻⁶ Msun, the mass of one of the cells before. 2 Msun, which had got through its pulses without, comes out the
+  same: within 0.3% in L and R but for the fastest years, its core within 4·10⁻⁶ Msun 60 000 years on
+- what flows into a convective zone is mixed there within the step. It used to wait for the next one, as the zones are mixed at
+  the start of a step. So the foot of the envelope, on the cliff, held a little helium after one step and none after the next,
+  and as the opacity there sets what the envelope lets out, L jumped by 3% to and fro from step to step. With the mesh alone 24
+  years took 318 steps, with both 28 years took 57
+
+Then the star went on through its brightest decades, where σ² fell to −0.08 GM/R³, and came back. How bright it is there hangs on
+the last 10⁻⁵ Msun under the envelope: all along the cliff the gradient is within some 5% of what makes it convective, and with
+the layers up to a tenth short of that mixed as well L came out 15% lower.
 
 *Tried, not kept*: the heat spread over 3, 10 or 30 falls, no better than over one; steps no shorter than half a fall; the
 density of freshly mixed layers told from their pressure for a better start; after seven halvings the step started over at its
-full length with the cells split again.
+full length with the cells split again; longer corrections of ln ρ where it hardly counts in the pressure.
 
 **What had been tried on the cliff.** None of it got 1.5–2.5 Msun across; what was still in the code is gone with the floating
 mesh, which left it nothing to do:
@@ -336,17 +429,42 @@ that keeps envelopes from inflating. It was the false heat. On the floating mesh
 that of Reimers linearly in its logarithm. Linearly in the rate itself, the superwind blew the envelope of 2.5 Msun away within
 the fade, from 1.6·10⁻⁴ to 10⁻⁵ Msun in three years.
 
+**Light that outweighs the star** (2026-12-25). 4 and 5 Msun used to end as they got hot, at 136 000–151 000 K and 15 000–18 000
+L☉. There iron makes the outer gas so opaque that the light pushes 1.2–1.8 times harder than gravity pulls:
+- no atmosphere is in balance then, and a real star blows a dense wind. Now, on stars hotter than 80 000–100 000 K, the light
+  holds up at most 95% of the weight of the atmosphere, coming to that smoothly from 90% on, and what it could do beyond is left
+  to the wind. 4 Msun then went on to 303 000 K and down to a white dwarf of 10⁻³ L☉, 1000 steps without a failed one
+- under the photosphere convection carries what the light cannot (the Eddington cap, above), and the star can be in balance, but
+  only with a swollen skin: at 5 Msun 10⁻¹¹ Msun of gas, 0.3% of the pressure its own, filled the outer half of the radius. As
+  the star shrank, that balance was lost at 97 000 K, the skin fell from 0.5 to 0.25 R☉ within half an hour, and there Newton
+  failed at steps of a second. Such a skin could not stand still anyway: the wind of that nucleus, 2·10⁻⁷ Msun a year, would
+  have to go through its thinnest layer at 190 km/s, more than three times the speed of sound in its gas. Models of Wolf–Rayet
+  stars swell like that too, and are compact again with a wind strong enough to leave the skin at the speed of escape (Petrovic
+  et al. 2006), which would take six times more here. So from 80 000–100 000 K on, where that balance ends by itself, the same
+  95% hold for the layers below the photosphere. There the star jumps from the one balance to the other, 4 Msun from 0.68 to
+  0.19 R☉ and from 80 000 to 153 000 K within two months, 5 Msun from 0.96 to 0.10 R☉ and from 72 000 to 220 000 K in one step
+  of a week. From there 5 Msun went on in steps of half a year, 4 Msun of a year
+- *tried*: the rule from 8000–12 000 K on, where winds driven by light begin. It took hold of the hydrogen that ionizes under the
+  surface, too, and moved 1 Msun by up to 8% in its crossing; and from 20 000–30 000 K on 5 Msun fell from 9 to 0.1 R☉ within two
+  days and skipped three years of its crossing
+
+What it costs: for the century or so in which such a nucleus is that bright, its radius and Teff are those of the layers under
+its wind, not of the wind that one would see. On nuclei hotter than 80 000 K the light could hold up to 1.4, 1.8 and 1.6 times
+the weight at 5, 4 and 3 Msun, for some 20, 75 and 400 years, and up to 3–4 times at 2 and 2.5 Msun, for ten thousand years and
+more, as their surfaces of helium and carbon count as five times the metals; stars below 2 Msun hardly feel the rule.
+
 **A late flash that takes in hydrogen** (stage 5). On the white dwarf track at 110 000 K, a last helium shell flash (a very late
-thermal pulse) grows a convective zone from q = 0.950 up into the hydrogen layer (from q = 0.9989). Mixed at once down to
-2·10⁸ K, X ~ 10⁻⁸ gives ε_CNO ~ 5·10⁸ erg/g/s over 0.03 Msun, ~6·10⁶ L☉, and Newton fails. In real stars the protons burn on the
-way down, within seconds, at the top of the zone, and the hydrogen flash splits it (the born-again stars such as Sakurai's
-object); that needs mixing at a finite speed coupled with the burning. The formula for the CNO cycle is also wrong there: above
-~10⁸ K the cycle is limited by its β-decays (ε ≲ 6·10¹⁵ Z_CNO erg/g/s), not by the proton captures. Fix: a zone whose base is
-hotter than 10⁸ K mixes in two parts, below and above the edge of the hydrogen-free core (X < 10⁻¹⁰, see below). A barrier for
-all zones (a Ledoux criterion at that edge) did the same but stopped the second dredge-up of 4–5 Msun, whose envelope reaches
-into the helium core at a few 10⁷ K (5 Msun: the core from 1.18 to 0.93 Msun, Xs from 0.675 to 0.630). With the barrier, the
-Sun's flash still goes on: a cooler zone above it mixes the hydrogen layer with the helium below (the surface drops from X =
-0.70 to 0.52), the star swells back to 6000 K and 65 R☉ for a few centuries, and returns.
+thermal pulse) grows a convective zone from q = 0.950 up into the hydrogen layer (from q = 0.9989). Mixed at once down to 2·10⁸
+K, X ~ 10⁻⁸ gives ε_CNO ~ 5·10⁸ erg/g/s over 0.03 Msun, ~6·10⁶ L☉, and Newton fails. In real stars the protons burn on the way
+down, within seconds, at the top of the zone, and the hydrogen flash splits it (the born-again stars such as Sakurai's object);
+that needs mixing at a finite speed coupled with the burning. The formula for the CNO cycle is also wrong there: above ~10⁸ K
+the cycle is limited by its β-decays (ε ≲ 6·10¹⁵ Z_CNO erg/g/s), not by the proton captures. Fix: a zone whose base is hotter
+than 10⁸ K mixes in two parts, below and above the edge of the hydrogen-free core (X < 10⁻¹⁰, see below). A barrier for all
+zones (a Ledoux criterion at that edge) did the same but stopped the second dredge-up of 4–5 Msun, whose envelope reaches into
+the helium core at a few 10⁷ K (5 Msun: the core from 1.18 to 0.93 Msun, Xs from 0.675 to 0.630). With the barrier, the Sun's
+flash of that stage went on: a cooler zone above it mixed the hydrogen layer with the helium below (the surface dropped from X =
+0.70 to 0.52), the star swelled back to 6000 K and 65 R☉ for a few centuries, and returned. Since 2026-12-25 no flash mixes that
+layer while it burns (The skin rule in a late helium flash, above, and the next paragraphs).
 
 **The last of the hydrogen in a late flash** (2026-12-24). That edge was first taken at X = 10⁻⁴. It did for flashes that come
 while hydrogen still burns, as under a burning shell X falls off steeply. But 2.5 Msun had its last flash on the way down to a
@@ -363,6 +481,22 @@ Newton failed. Fix: while a zone hotter than 10⁸ K burns, the zones above it d
 through its flash without a failed step. The rule can matter only where a convective zone lies above another one and reaches the
 hydrogen: all such stretches of the other stars were taken again and came out the same to the last digit.
 
+**A flash right under the hydrogen** (2026-12-25). 2 Msun had its last flash 7800 years after it left the branch, already down
+to 107 L☉ at 104 000 K a year before its peak, and as such late ones are, a strong one: 7.6·10⁶ L☉ in helium. Its convective
+zone came up to the edge of the hydrogen, and 4·10⁵ L☉ went on from there into a layer of 3·10⁻⁴ Msun that had shone with a
+hundred. Convection carried them further, but as the front of the heat went out through the layer it left a stair of four or
+five zones with thin quiet layers between them, which joined and parted from one step to the next. Each time their hydrogen was
+mixed at once, X = 0.27 with 0.41 at 2·10⁷ K, and a leap in the composition stays the same however short the step: the steps
+fell from two days to a fiftieth of a second within six of them. 1 Msun, which had gone through its flash of 3·10⁵ L☉ in one
+run, failed in the same way in another that differed from it in the fourteenth digit.
+- *tried*: the thin quiet layers mixed as well, up to 0.2 or 0.5 pressure scale heights. The stair went, but Newton's iterations
+  came to turn round and round at the front
+- while the zone of the flash comes within a pressure scale height of the hydrogen of a star that has left the branch, nothing
+  above that edge mixes (`flashBelow`). None of that hydrogen may go down into the flash here anyway; the heat goes up as
+  before. Both stars go through and swell into giants. 1 Msun keeps the hydrogen of its surface for good, 2 Msun keeps it
+  through the flash and loses it as a giant, when its convective envelope reaches down into the helium and carbon. 0.9 Msun,
+  whose flash comes while it is still a giant, stays the same to 10⁻¹²
+
 **Massive envelopes.** 15 Msun crossing to a red supergiant at 5400 K and 7 Msun on a blue loop at 6500 K: Newton cycles in the
 outer envelope, where the hydrogen ionization zone is super-Eddington locally (λ = L κ / 4πcGm up to 4) and the density inverts (∇
 up to 4.6). Tried for the supergiants: a step floor of 0.01 yr instead of 1 yr; a damped retry (maxStep 0.03, 120 iterations); an
@@ -371,52 +505,68 @@ get through once, which was luck: the outcome depends on the mesh after `refine`
 ignition, 10 and 15 Msun now reach 600 MK.
 
 3, 4 and 5 Msun, which stopped in their thermal pulses with 0.4–1.5 Msun of envelope left, and 7 Msun, which stopped on the early
-AGB, where its hydrogen shell comes back to life, go through all that on the floating mesh (above). 7 Msun then crawls from 0.2
-Msun of envelope on. Its gas pressure is down to 0.03% of the whole at the iron bump, so the density follows from a small
-difference of large terms; Newton's corrections there fall as 10², 10⁻¹, 10⁻⁶, 10⁻⁸ and then jitter at 10⁻⁸–2·10⁻⁷ without getting
-below the tolerance of 10⁻⁸ but by chance ([roadmap.md](roadmap.md), problem 4).
+AGB, where its hydrogen shell comes back to life, go through all that on the floating mesh (above). 7 Msun then crawled through the
+last of its envelope, which it should never have come to:
+
+**Carbon that ignites off the center** (2026-12-25). A track ends where carbon ignites, at 600 MK, and only the center was
+looked at. It is the hottest point of 10 and 15 Msun, but not of 7 Msun, where neutrinos cool the degenerate middle of the core:
+during the second dredge-up, as the center cooled from 560 to 190 MK, the hottest point, 0.06 Msun out at first and 1 Msun at
+last, rose to 945 MK, and the run went on for 57 000 years past 600 MK, without the burning that would have begun. By the rate
+of Caughlan & Fowler (1988) carbon gives as much as the neutrinos of the plasma take at 530–580 MK, whatever the density from
+10⁵ to 3·10⁷ g/cm³. At 600 MK it would give eight times as much at the hottest point, and in the whole core 15 000 L☉ against
+the 3600 of the neutrinos. The star comes to 560–570 MK with 1.04–1.06 Msun of carbon and oxygen in its core, which is what the
+lightest white dwarfs of oxygen and neon have in models that burn carbon, 1.06 (Doherty et al. 2015). Now the hottest point
+counts, wherever it is, and 7 Msun ends in its second dredge-up. What it did later, the superwind that took 5 Msun of it within
+24 000 years and the last 0.3 Msun that no step got through, was the life of no star: one whose core burns goes on as a
+super-AGB star.
 
 ## The first thermal pulses and the lengths of the steps
 
 The thermal pulses grow out of a slow swing of the helium shell, of some 30 kyr at 2.5 Msun. A scheme of first order in the step,
-as the heat of the shells has it here, damps such a swing or drives it, so the first pulses hang on the lengths of the steps. The
-peaks of the helium shell on the AGB, in 10³ L☉, each 30–70 kyr after the last:
+as the heat of the shells had it here until 2026-12-25, damps such a swing or drives it, so the first pulses hung on the lengths
+of the steps. The peaks of the helium shell on the AGB, in 10³ L☉, each 30–70 kyr after the last (with the physics of 2026-12-23):
 
 | Steps | 1.2 Msun | 2.5 Msun |
 |---|---|---|
-| as they are | 6, 810, 1 | 0.9, 32, 110, 160, 570, 760, 1600, 2100 |
+| as they were | 6, 810, 1 | 0.9, 32, 110, 160, 570, 760, 1600, 2100 |
 | half as long | 0.7, 0.9, 82, 37, 170, 320 | 0.8, 1.3, 170, 29, 290, 270, 860, 1000 (ended there) |
 | a quarter as long | | 0.8, 0.8, 1.9, 250, 14 (ended there) |
-| as they are, the heat to second order | 0.7, 18, 62, 74, 290 | 0.8, 1.0, 120, 40, 300, 330, 990, 1300, 2100 (ended there) |
+| as they were, the heat to second order | 0.7, 18, 62, 74, 290 | 0.8, 1.0, 120, 40, 300, 330, 990, 1300, 2100 (ended there) |
 | half as long, the heat to second order | 0.6, 0.8, 49, 39, 90, 250 | 0.8, 0.9, 17, 93, 70, 290 (ended there) |
 
 Strong and weak pulses may take turns at first whatever the steps, and did on the old mesh as well (8, 430, 3, 690, 110 at 2.5
 Msun). With every pulse the runs come closer together: from the ninth to the last those of 2.5 Msun on the old and the new mesh
-agree, at the same mass of the core, within a tenth in strength and 1% in time. So stars that go through many pulses forget how
-they began. 1–1.5 Msun lose their envelopes within the first few, and for them it matters: 1.2 Msun leaves the branch after three
-with the steps as they are and after six with steps half as long, as a white dwarf of 0.572 or 0.575 Msun.
+agreed, at the same mass of the core, within a tenth in strength and 1% in time. So stars that go through many pulses forget how
+they began. 1–1.5 Msun lose their envelopes within the first few, and for them it matters: 1.2 Msun left the branch after three
+with the steps as they were and after six with steps half as long, as a white dwarf of 0.572 or 0.575 Msun.
 
-**The heat to second order** was tried on a copy of the code: at the end of a step the heat flows at the mean rate of this step
-plus its change since the last one times dt / (dt + dt of the last), which is BDF2 for steps of any length. The next pulse of 1
-Msun after a given model then comes after 20.32, 19.69 and 19.54 kyr with the steps as they are, 1/2 and 1/4 as long; with the
-heat as it is, after 18.40, 18.79, 19.11 and, with 1/8, 19.30 kyr. Both head for 19.5 kyr. With steps half as long the one is 1%
-off, the other 4%. It is the next thing to put in ([roadmap.md](roadmap.md), problem 5).
+**The heat to second order** (2026-12-25). From the end of the burning of helium in the center on, once that is degenerate, the
+rate of the heat at the end of a step is the mean over the step plus its change since the last one times dt / (dt + the last
+dt), which is BDF2 for steps of any length, in the cells that keep their matter (`previous.w`, `gave` in `star.solve`). A white
+dwarf cooled over 360 000 years in 6, 12 and 24 steps comes to 1.50247, 1.50127 and 1.50097 L☉, and to 1.50745, 1.50419 and
+1.50254 with the first order: the error falls fourfold instead of twofold as the steps are halved, and six steps do better than
+twenty-four did. The next pulse of 1.2 Msun after a given model comes after 66.6 kyr, after 65.7 and 65.5 with steps half and a
+quarter as long; with the first order it came after 68.9. The steps between the pulses, which the growth of the core holds, are
+half as long as before for it, by the width of the burning shell: 2% off in time, not 5%.
 
 ## Sensitivities worth knowing
 
 - The core mass at the flash: a core 1% hotter ignites helium ~0.003 Msun earlier (from Tmax rising ~360 MK per Msun of core).
 - `shellStep` 0.5 halves the red giant branch at −1.5% in Tmax at 900 L☉; 400 cells instead of 600 stall the shell.
-- Blue loops appear or not with small changes (stage 3 had none at 5–7 Msun; stage 4, with winds and other small changes,
-  has them at 7–15 Msun).
-- The overshoot sets the lifetimes: against those of Hurley et al. at 1.2–15 Msun, 0 gives 0.77–0.86, 0.15 gives 0.91–0.95, 0.2
-  gives 0.95–0.99, 0.25 gives 0.99–1.05, 0.35 gives 1.05–1.15 (what observations say of it: [limits.md](limits.md)). With the CNO
-  cycle as it was before 2026-12-24 they were up to 6% longer.
+- Blue loops appear or not with small changes: stage 3 had none at 5–7 Msun; stage 4, with winds and other small changes, had
+  them at 7–15 Msun; now 7 Msun loops out to 7700 K and 10 Msun to 10 600 K, while 5 and 15 Msun stay red.
+- The overshoot sets the lifetimes: with one value for stars of every mass, against those of Hurley et al. at 1.2–15 Msun, 0
+  gives 0.77–0.86, 0.15 gives 0.91–0.95, 0.2 gives 0.95–1.00, 0.25 gives 0.99–1.05, 0.35 gives 1.05–1.15 (what observations say
+  of it: [limits.md](limits.md)). With the CNO cycle as it was before 2026-12-24 they were up to 6% longer. Since 2026-12-25
+  `overshoot` is the value from 2 Msun on, for hydrogen, and 1.2 and 1.5 Msun have 0.78 and 0.83 of their lifetimes.
 - Whether and when a star past the AGB has a last helium flash hangs on the steps taken: 1 Msun of the same physics had one at
   92 000, 78 000 and 86 000 K and none at all in runs that differed only in how steps were taken. What follows from the phase of
   the pulses (how hot the star is at its flash, how long its loop lasts, how large it gets on the AGB: the Sun 1.24, 1.32 and
-  1.35 AU) is one draw of many; the mass of the white dwarf (0.558–0.559 Msun in those runs) is not. Its cooling is, in part:
-  what hydrogen the flash leaves it burns on for hundreds of millions of years. Over 16 white dwarfs of 0.534–0.603 Msun from
-  three sets of runs the time to 10⁻³ L☉ is 761 Myr, and 7.1 Myr more for every percent of the light that hydrogen gives between
-  0.1 and 10⁻³ L☉, with a scatter of 21 Myr.
+  1.35 AU with the same winds) is one draw of many; the mass of the white dwarf (0.558–0.559 Msun in those runs) is not. Its
+  cooling is, in part: what hydrogen the flash leaves it burns on for hundreds of millions of years. Over 21 white dwarfs of
+  0.534–0.603 Msun from four sets of runs the time to 10⁻³ L☉ is 761 Myr, and 7.3 Myr more for every percent of the light that
+  hydrogen gives between 0.1 and 10⁻³ L☉, with a scatter of 19 Myr.
+- The wind of the red giants sets how large the Sun grows: with Reimers' η = 0.1 it comes to the asymptotic branch with 0.94
+  Msun, goes through five pulses and grows to 1.80 AU; with 0.3 it came with 0.80, had three pulses and grew to 1.35 AU.
 - Runs are deterministic: the same code and settings repeat a track step for step, also when it was stopped and carried on. Any
   change in the last digits of the microphysics, such as those above, shifts the steps: the track agrees, not digit for digit.

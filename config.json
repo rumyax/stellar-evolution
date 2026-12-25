@@ -7,7 +7,7 @@
     "alpha": 1.66,
     "overshoot": 0.2,
     "wind": {
-        "reimers": 0.3,
+        "reimers": 0.1,
         "blocker": 0.1
     },
     "masses": {

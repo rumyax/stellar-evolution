@@ -1,7 +1,8 @@
 # Work report
 
-**Status, 2026-12-24.** Stages 0–5 are done; since then the model was held against other codes, four errors in its physics were
-mended and every track run again (After stage 5, below). A star is followed from its zero-age main sequence through the main
+**Status, 2026-12-25.** Stages 0–5 are done; since then the model was held against other codes and errors in its physics were
+mended, every star of 0.9–5 Msun was brought to its white dwarf, and all tracks were run again with rates and winds as measured
+now (After stage 5, below). A star is followed from its zero-age main sequence through the main
 sequence, the red giant branch, the helium flash and its subflashes, core helium burning and the AGB with its thermal pulses and
 winds; past the tip of that branch it crosses to the hot side as the nucleus of a planetary nebula, may go through a very late
 thermal pulse and a born-again loop, and cools as a white dwarf to 10⁻³ L☉. Massive stars stop where carbon would ignite. See
@@ -17,12 +18,12 @@ nuclear (~10 Gyr) time scales. What needs hydrodynamics (the collapse, the cloud
 | Stage | When | What it added | Headline result |
 |---|---|---|---|
 | 0 | 2026-12-18 | Lane–Emden integrator, Henyey Newton solver | polytropes to 10⁻¹³ (exact) and 10⁻⁹ (tabulated); Henyey converges as N^−1.9 |
-| 1 | 2026-12-18 | static zero-age main sequence; OPAL + Ferguson opacities, Saha EOS, MLT | 2–30 Msun within +3…+5% in L of Tout et al. (1996) |
+| 1 | 2026-12-18 | static zero-age main sequence; OPAL + Ferguson opacities, Saha EOS, MLT | 2–30 Msun within +3…+6% in L of Tout et al. (1996) |
 | 2 | 2026-12-18 | main-sequence evolution, tracks, isochrones, Kippenhahn diagrams, the calibrated Sun | Sun at 4.57 Gyr: Tc 15.4 MK, ρc 149, Xc 0.37 |
-| 3 | 2026-12-18/19 | degenerate electrons, conduction, neutrinos, helium burning, pp branches, overshooting; red giants to the flash | flash at cores of 0.470–0.473 Msun, off-center |
-| 4 | 2026-12-19 | the flash followed, helium burning, AGB with thermal pulses, winds | masses left 4–8% below the white dwarfs of clusters |
-| 5 | 2026-12-19/20 | past the AGB tip: the planetary nebula nucleus, a late thermal pulse, the cooling white dwarf | the Sun's white dwarf cools to 10⁻² and 10⁻³ L☉ within 4% of Renedo et al. |
-| after 5 | 2026-12-20/24 | the winds past the AGB, a mesh that floats, checks and speed; then held against nine other codes: the CNO cycle, the photosphere and the opacity between the tables mended, the exchange energy of the electrons put in | the star of the nine codes is one of them, where it was 120–180 K too hot; 0.9 Msun goes through its flash |
+| 3 | 2026-12-18/19 | degenerate electrons, conduction, neutrinos, helium burning, pp branches, overshooting; red giants to the flash | flash at cores of 0.471–0.473 Msun, off-center |
+| 4 | 2026-12-19 | the flash followed, helium burning, AGB with thermal pulses, winds | masses left 2–8% below the white dwarfs of clusters |
+| 5 | 2026-12-19/20 | past the AGB tip: the planetary nebula nucleus, a late thermal pulse, the cooling white dwarf | the Sun's white dwarf cools to 10⁻² and 10⁻³ L☉ in 181 and 929 Myr (Renedo et al.: 170 and 800) |
+| after 5 | 2026-12-20/25 | the winds past the AGB, a mesh that floats, checks and speed; then held against nine other codes: the CNO cycle, the photosphere and the opacity between the tables mended, the exchange energy of the electrons put in; then heat that a layer owes, winds, overshooting and ¹²C(α,γ)¹⁶O as measured now | the star of the nine codes is one of them, where it was 120–180 K too hot; all of 0.9–5 Msun become white dwarfs |
 
 ## Stage 0: the solvers
 
@@ -44,11 +45,11 @@ Built first with formulas (ideal gas, Kramers opacities, adiabatic convection), 
 
 Against Tout et al. (1996), with the microphysics as it is now (stage 3 added degenerate electrons and the pp branches; on
 2026-12-24 the CNO cycle, the photosphere and the opacity between the tables were mended and the exchange energy of the
-electrons put in, see the last section after stage 5):
+electrons put in, see After stage 5: held against nine other codes, below):
 
 | Masses | L | R | Notes |
 |---|---|---|---|
-| 2–30 Msun | +3…+5% | −11…−3% | smaller by the new rate of ¹⁴N(p,γ): with the old one −7…+0.4%. Convective cores of 20% of the mass at 3 Msun, 32% at 10, 55% at 30; thin convective layers of H and He ionization and, from 8 Msun up, of the iron bump |
+| 2–30 Msun | +3…+6% | −11…−2% | smaller by the new rate of ¹⁴N(p,γ): with the old one −7…+0.4%. Convective cores of 20% of the mass at 3 Msun, 32% at 10, 55% at 30; thin convective layers of H and He ionization and, from 8 Msun up, of the iron bump |
 | 0.6–1.6 Msun | +5…+9% | −1…+2% | Sun: L 0.74 (Tout 0.70; Geneva 0.71, Padova 0.74), R 0.90, Teff 5630 K, Tc 13.5 MK, envelope from 0.73 R; convective core from 1.11 Msun |
 | 0.3–0.5 Msun | 0.3–0.8 of Tout's | +9…+20% | red dwarf envelopes are denser than the opacity tables (log R up to 2.8 against 1); need H₂ and model atmospheres |
 
@@ -65,10 +66,12 @@ Main-sequence lifetimes against the fits of Hurley et al. (2000):
 | | 0.6–1.5 Msun | 2–15 Msun | 20–30 Msun |
 |---|---|---|---|
 | stage 2 (no overshoot, pp I) | 0.74–0.80 | 0.83–0.91 | 0.95–0.98 |
-| now (overshoot 0.2 H_P, pp branches, the slower ¹⁴N(p,γ)) | 0.84–0.88 below 1.1 Msun; 0.95–0.97 at 1.2–1.5 | 0.95–1.00 | not run |
+| 2026-12-24 (overshoot 0.2 H_P at every mass, pp branches, the slower ¹⁴N(p,γ)) | 0.84–0.88 below 1.1 Msun; 0.95–0.97 at 1.2–1.5 | 0.95–1.00 | not run |
+| now (overshoot from nothing at 1.2 Msun to 0.2 H_P at 2) | 0.84–0.88 below 1.1 Msun; 0.78 at 1.2, 0.83 at 1.5 | 0.95–1.00 | not run |
 
 Below 1.1 Msun the difference is one of definition: Hurley et al. end the main sequence of such stars at 0.95 of the time to the
-base of the giant branch, this model where the center runs out of hydrogen ([limits.md](limits.md)).
+base of the giant branch, this model where the center runs out of hydrogen. At 1.2 and 1.5 Msun it is one of overshooting, which
+their stars all have by the same amount ([limits.md](limits.md)).
 
 The Sun, as calibrated now (stage-2 values in brackets):
 
@@ -79,16 +82,16 @@ The Sun, as calibrated now (stage-2 values in brackets):
 | surface helium | 0.265 | 0.2485 ± 0.0035 (no settling here) |
 | center T, ρ, X | 15.4 MK, 149 g/cm³, 0.37 (15.4, 148, 0.39) | ≈ 15.7 MK, 150, 0.34 |
 | L at the ZAMS / today | 0.73 | ≈ 0.70 |
-| main sequence | 9.6 Gyr (9.4) | ≈ 10 Gyr |
+| main sequence | 9.65 Gyr (9.4) | ≈ 10 Gyr |
 
 ## Stage 3: red giants and the helium flash
 
 Physics added: relativistic Fermi–Dirac electrons (a table, `data/electrons.bin`), the Coulomb energy of Chabrier & Potekhin
-(1998), electron conduction (Yakovlev & Urpin 1980), plasma neutrinos (Itoh et al. 1996), the triple alpha and ¹²C(α,γ)¹⁶O
-with screening, H/He/C/O by cell, the pp chain by its branches with ³He in equilibrium, overshooting of convective cores
-(0.2 H_P, chosen against Hurley's lifetimes). Numerics: the first-law ε_grav, Heun's method for the burning, a local mesh
-(split/merge), a step limited by the width of the burning shell, Newton started from the last step extrapolated. Details and
-the problems behind each in [numerics.md](numerics.md).
+(1998), electron conduction (Yakovlev & Urpin 1980), plasma neutrinos (Itoh et al. 1996), the triple alpha and ¹²C(α,γ)¹⁶O with
+screening, H/He/C/O by cell, the pp chain by its branches with ³He in equilibrium, overshooting of convective cores (0.2 H_P,
+chosen against Hurley's lifetimes; by the mass of the star since 2026-12-25). Numerics: the first-law ε_grav, Heun's method for
+the burning, a local mesh (split/merge), a step limited by the width of the burning shell, Newton started from the last step
+extrapolated. Details and the problems behind each in [numerics.md](numerics.md).
 
 Convergence on the red giant branch (1 Msun, continued from 300 L☉; Mc the helium core, Tmax the hottest point):
 
@@ -99,7 +102,7 @@ Convergence on the red giant branch (1 Msun, continued from 300 L☉; Mc the hel
 | half the steps (`shellStep` 0.5) | 358 | 0.3751 | 53.54 | 57.42 |
 | 400 cells | — | stalled: the shell stopped growing, the run failed | | |
 
-Results without winds (X = 0.70, Z = 0.02):
+Results without winds in the runs of that stage (X = 0.70, Z = 0.02; those of today are in the [readme](../readme.md)):
 
 - 0.9–1.5 Msun flash at cores of 0.466–0.471 Msun, at 2630–2800 L☉, R 150–190 R☉, Teff 3100–3350 K. Helium ignites 0.19 Msun
   out from the center at 98 MK while neutrinos keep the center at 77 MK, ρc = 9×10⁵ g/cm³, η = 20. Detailed models: ~0.47 Msun
@@ -112,10 +115,11 @@ Results without winds (X = 0.70, Z = 0.02):
 ## Stage 4: after the helium flash
 
 Added: the flash followed with steps down to hours, the subflashes, core helium burning, the AGB and its thermal pulses; winds
-(Reimers η = 0.3 past the main sequence, Blöcker η = 0.1 on the AGB with a degenerate core), taken off the envelope as a whole;
-tracks end at the tip of the AGB (envelope down to a tenth of the core) or, for massive stars, at 600 MK in the center.
+(Reimers η = 0.3 past the main sequence, 0.1 since 2026-12-25; Blöcker η = 0.1 on the AGB with a degenerate core), taken off the
+envelope as a whole; tracks end at the tip of the AGB (envelope down to a tenth of the core) or, for massive stars, at 600 MK in
+the center (at the hottest point since 2026-12-25).
 
-The Sun (with its wind):
+The Sun (with its wind) in the run of that stage:
 
 | | age | L | R | Teff | mass | core |
 |---|---|---|---|---|---|---|
@@ -203,8 +207,8 @@ from an envelope of 1% of the star to 7080 K, and from there to the hottest poin
 
 - the second dredge-up: the hydrogen-free core of 4, 5, 7 Msun shrinks from 0.89, 1.18, 1.87 to 0.83, 0.91, 1.18 Msun on the
   early AGB, the surface X from 0.675 to 0.66, 0.63, 0.59
-- every white dwarf of this stage (the Sun, 1 and 1.2 Msun) goes through a late helium flash and a born-again loop; about a fifth
-  of real post-AGB stars do (Blöcker 2001)
+- every white dwarf of this stage (the Sun, 1 and 1.2 Msun) goes through a late helium flash and a born-again loop; a fifth to a
+  quarter of real post-AGB stars become poor in hydrogen that way (Blöcker 2001)
 - 1.5, 2 and 2.5 Msun ran out of their 20 000 steps leaving the tip of the AGB, where Newton fails at the base of the envelope
   every few steps and the steps stay at days; continued from its restart, 2.5 Msun left the branch and stalled at 4600 K, the
   base of its envelope at β = 0.07–0.10 (see [numerics.md](numerics.md) and problem 0 of [roadmap.md](roadmap.md))
@@ -355,8 +359,8 @@ The tracks (MB16: the models of Miller Bertolami for 1, 1.25, 1.5, 2, 3 and 4 Ms
 
 ### After stage 5: held against nine other codes, and run again
 
-Gathering works to check the model against ([references.md](references.md)) brought four errors to light, and mending them a
-fifth. The calibration on the Sun had hidden the first four. How each was found: [numerics.md](numerics.md).
+2026-12-24. Gathering works to check the model against ([references.md](references.md)) brought four errors to light, and mending
+them a fifth. The calibration on the Sun had hidden the first four. How each was found: [numerics.md](numerics.md).
 
 - **The CNO cycle** took all of the carbon, nitrogen and oxygen from the start, at a rate of ¹⁴N(p,γ)¹⁵O twice what is measured
   now. It runs on the carbon and nitrogen now, at the rate of Solar fusion III, and the oxygen joins by ¹⁶O(p,γ)¹⁷F. In the Sun
@@ -369,15 +373,15 @@ fifth. The calibration on the Sun had hidden the first four. How each was found:
   0.3% off the pressure in the center of the Sun. It is in now, for any degeneracy and for fast electrons too, within 0.1% of
   its integral over all pairs of them; and the pressure agrees with that of OPAL to 0.1%
 - **The surface of a giant** in balance at all times runs away within hours when the steps are that short, as at the peak of a
-  helium flash. 0.9 Msun had always failed there; with the photosphere mended, so did the Sun and 1.2 Msun. A layer gives off
-  its heat no faster now than in the time it would take to fall
+  helium flash. 0.9 Msun had always failed there; with the photosphere mended, so did the Sun and 1.2 Msun. From then on a layer
+  gave off its heat no faster than in the time it would take to fall (and since the next day it still owes the rest)
 
 A star of 1 Msun with the physics that nine codes were given (Silva Aguirre et al. 2020) had been 120–180 K too hot as a giant
 of 7 R☉. Now it is one of them, the coolest and faintest, at 4685 K and 21.2 L☉.
 
-The Sun, calibrated anew, before and now:
+The Sun, calibrated anew, before and since:
 
-| | before | now | Bahcall et al. (2001), without settling |
+| | before | since | Bahcall et al. (2001), without settling |
 |---|---|---|---|
 | Y₀, α | 0.2657, 1.93 | 0.2652, 1.66 | 0.2656, – |
 | the center: T, ρ, X | 15.47 MK, 149.2, 0.352 | 15.41 MK, 148.9, 0.368 | 15.45 MK, 148.6, 0.365 |
@@ -385,7 +389,7 @@ The Sun, calibrated anew, before and now:
 | light of the CNO cycle | 2.5% | 0.5% | |
 | main sequence | 9.31 Gyr | 9.65 Gyr | |
 
-Its life:
+Its life, in the run of that day:
 
 | | when | L, L☉ | R | Teff, K | mass, Msun | surface X |
 |---|---|---|---|---|---|---|
@@ -404,8 +408,8 @@ Its life:
 | 10⁻² L☉ (Renedo et al. 2010: 170 Myr) | 163 Myr | 0.01 | 1.52 R⊕ | 15 422 | | |
 | 10⁻³ L☉ (Renedo et al. 2010: 800 Myr): the end, at 13.401 Gyr | 825 Myr | 0.001 | 1.46 R⊕ | 8838 | 0.544 | 0.419 |
 
-The tracks (MB16: the models of Miller Bertolami for 1, 1.25, 1.5, 2, 3 and 4 Msun; a late flash by where helium outshines the
-star):
+The tracks of that day (MB16: the models of Miller Bertolami for 1, 1.25, 1.5, 2, 3 and 4 Msun; a late flash by where helium
+outshines the star):
 
 | M, Msun | end | at | left, Msun | Cummings | MB16 | to 7080 K | MB16 | to the hottest | MB16 | hottest, K | late flash | to 10⁻² / 10⁻³ L☉ |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -430,7 +434,8 @@ star):
   tip of the giant branch and adds 0.003–0.004 to log L, as in Serenelli et al. (2017); at the start it makes 0.6 Msun 2.5%
   brighter, 1 Msun 1.4% and 1.5 Msun 0.8%, and shortens the main sequence of 0.9–1.5 Msun by 1.7–0.5%
 - 0.9 Msun goes through its helium flash for the first time, to a white dwarf of 0.534 Msun
-- where the envelopes of 2–5 Msun come to lose their balance hangs on when their pulses fall. In this run 2 Msun has a strong
+- where the envelopes of 2–5 Msun come to lose their balance hangs on when their pulses fall (the heat that the steps lost there
+  had its part in it, as was found the next day). In this run 2 Msun has a strong
   one on its last 0.45 Msun: at 9200 L☉ and 560 R☉ the square of the frequency of its fundamental mode, σ², falls through zero,
   at 620 R☉ it is −0.13 GM/R³, and Newton fails, with other steps as well. 5 Msun has one on its last 0.22 Msun and at 0.06
   jumps between 510 and 700 R☉ within weeks. 2.5, 3 and 4 Msun, which stopped there in the run of the morning, get through: 2.5
@@ -444,6 +449,94 @@ star):
 - the last flash of the Sun and of 0.9 Msun mixes their surfaces down to X = 0.4. In 0.9 Msun cooler convective zones split off
   the top of that of the flash and handed hydrogen down to 37 MK, where Newton failed; they are held back now as well
   ([numerics.md](numerics.md))
+
+### After stage 5: heat that is owed, rates and winds as measured now, and every star to its end
+
+2026-12-25. What the runs of 2026-12-24 had left open: two or three of 2–5 Msun stopped as giants, others each time, 4 and 5
+Msun as hot nuclei, and 7 Msun never came to an end; and three things were taken from old works that newer ones had measured.
+How the errors were traced: [numerics.md](numerics.md); what the newer works measured: [references.md](references.md) and
+[limits.md](limits.md).
+
+- **Heat got lost in short steps.** A layer gave off its heat no faster than in the time of its fall, and what a shorter step left
+  over was forgotten: 1.4% of the light of 5 Msun in its last decades, enough for its envelope to jump. Now a layer owes it and
+  pays later. 2 Msun went through the pulse that had stopped it from the same state
+- **The heat to second order** in the step from the end of the burning of helium on: the next thermal pulse comes 2% off in time,
+  not 5%, and the steps between the pulses are half as long
+- **The mesh of the giants** floats on into the helium that a strong pulse lifts onto the cliff under the envelope, and what flows
+  into the envelope is mixed within the step
+- **An envelope that no static model follows** is thrown off, within three falls of the star, from the last calm state before
+- **The hottest nuclei**, whose light could hold up more than their outer layers weigh, let it hold 95% of the weight at the most
+- **Carbon ignites off the center** in 7 Msun, in its second dredge-up. That was missed, as only the center was looked at
+- **Two errors in the mixing**, found as the code was read once more. Where the overshooting of a core that burns helium met
+  another convective zone, the cell between them was mixed with both, and helium came out of nothing; without it 2, 2.5 and 3
+  Msun burn helium 0.7% and 1.6% longer and 1.7% shorter. And a late helium flash mixed the whole hydrogen layer of a star with
+  the helium under it, which is where the surfaces of X = 0.4 above came from; now 0.9 and 1 Msun keep X = 0.68 through it
+- **A flash right under the hydrogen** of a young white dwarf leaves that layer unmixed until it is over. Mixed at once, step by
+  step, it had left Newton without a solution, as in 2 Msun
+- **¹²C(α,γ)¹⁶O** goes by the fit of deBoer et al. (2017) to all its measurements, 1.2–1.3 times slower at the temperatures of
+  helium burning than before. The centers of 1–5 Msun keep 16–32% of carbon, not 7–25%
+- **The wind on the giant branch** is a third of what it was (Reimers, η = 0.1), as the oscillations of giants with the metals
+  of the Sun tell (Li 2025)
+- **Convective cores** that burn hydrogen mix on by nothing up to 1.2 Msun, 0.2 H_P from 2 Msun on and in proportion between, as
+  eclipsing binaries tell (Claret & Torres 2016, 2019)
+
+The life of the Sun:
+
+| | when | L, L☉ | R | Teff, K | mass, Msun | surface X |
+|---|---|---|---|---|---|---|
+| end of the main sequence | 9.65 Gyr | 1.70 | 1.30 R☉ | 5790 | 1 | 0.717 |
+| tip of the red giant branch | 12.413 Gyr | 2668 | 207 R☉ = 0.96 AU | 2885 | 0.944 | 0.695 |
+| red clump (mid helium burning) | 12.481 Gyr | 47.1 | 11.1 R☉ | 4542 | 0.943 | 0.695 |
+| at its largest, after the last of its five thermal pulses | 12.570 Gyr | 5819 | 386 R☉ = 1.80 AU | 2564 | 0.702 | 0.695 |
+| leaves the AGB (envelope 1% of the star) | 12.570 Gyr | 4056 | 156 R☉ | 3687 | 0.559 | 0.695 |
+| 7080 K | 4.6 kyr after | | | 7080 | | |
+| the hottest: nucleus of a planetary nebula | 20.0 kyr after | 1186 | 7.8 R⊕ | 126 456 | 0.555 | 0.695 |
+| 1 L☉ | 3.04 Myr of cooling | 1 | 1.87 R⊕ | 43 998 | | |
+| 0.1 L☉ | 15.9 Myr | 0.1 | 1.65 R⊕ | 26 367 | | |
+| 10⁻² L☉ (Renedo et al. 2010: 170 Myr) | 181 Myr | 0.01 | 1.53 R⊕ | 15 401 | | |
+| 10⁻³ L☉ (Renedo et al. 2010: 800 Myr): the end, at 13.500 Gyr | 929 Myr | 0.001 | 1.47 R⊕ | 8819 | 0.555 | 0.695 |
+
+The tracks (a late flash by the peak of its helium burning):
+
+| M, Msun | end | at | left, Msun | Cummings | MB16 | to 7080 K | MB16 | to the hottest | MB16 | hottest, K | late flash | to 10⁻² / 10⁻³ L☉ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.8 | age limit | 20 Gyr | | | | | | | | | | |
+| 0.9 | white dwarf | 18.8 Gyr | 0.549 | 0.561 | | (0.4 kyr) | | 57 kyr | | 114 800 | as a giant of 3760 K, to 16 100 K and back to 167 R☉ | 182 / 924 Myr |
+| 1 | white dwarf | 13.1 Gyr | 0.558 | 0.569 | 0.528 | 9.9 kyr | 9.1 kyr | 22.9 kyr | 24.9 kyr | 118 300 | at 81 000 K, back to 5300 K, then 108 600 K | 179 / 909 Myr |
+| 1.2 | white dwarf | 7.12 Gyr | 0.570 | 0.585 | 0.562 | 4.6 kyr | 4.1 kyr | 13.5 kyr | 6.0 kyr | 133 500 | none | 172 / 886 Myr |
+| 1.5 | white dwarf | 3.87 Gyr | 0.585 | 0.609 | 0.576 | 2.1 kyr | 3.4 kyr | 7.5 kyr | 4.5 kyr | 146 600 | none | 170 / 869 Myr |
+| 2 | white dwarf, to 0.002 L☉ | 2.06 Gyr | 0.598 | 0.649 | 0.580 | 0.77 kyr | 2.3 kyr | 2.8 kyr | 2.0 kyr | 171 200 | at 68 000 K, back to 5600 K, then 176 000 K | 144 Myr / |
+| 2.5 | white dwarf, to 0.002 L☉ | 1.33 Gyr | 0.635 | 0.689 | | 0.36 kyr | | 5.2 kyr | | 202 000 | as a giant of 3950 K, one for 340 years more | 151 Myr / |
+| 3 | white dwarf | 1.38 Gyr | 0.694 | 0.745 | 0.657 | 0.20 kyr | 1.2 kyr | 0.72 kyr | 0.38 kyr | 227 700 | none | 175 / 896 Myr |
+| 4 | white dwarf | 1.24 Gyr | 0.838 | 0.899 | 0.833 | 46 yr | 0.59 kyr | 0.17 kyr | 50 yr | 303 100 | none | 205 / 1029 Myr |
+| 5 | white dwarf, 1.76 Msun thrown off | 1.26 Gyr | 0.925 | 1.006 | | | | 59 yr | | 365 700 | none | 229 / 1141 Myr |
+| 7 | carbon | 53.7 Myr | (helium core 1.30, C and O 1.09) | 1.220 | | | | | | | | |
+| 10 | carbon | 26.4 Myr | (helium core 3.05) | | | | | | | | | |
+| 15 | carbon | 14.3 Myr | (helium core 4.71) | | | | | | | | | |
+
+- with the weaker wind 1 Msun loses 0.055 Msun on the giant branch, not 0.18, and comes heavier to the asymptotic one. The Sun goes
+  through five pulses there, not three, and grows to 1.80 AU, beyond the orbit that the Earth will have by then (1.42 AU); before
+  it stopped short of it, at 1.35 AU. The white dwarfs of the Sun and of 0.9–1.5 Msun come out 0.007–0.015 Msun heavier, 2–4%
+  below the clusters
+- 2–5 Msun leave 7–8% less than the clusters have, as before: with the superwind as it is, a weaker wind on the giant branch,
+  which they hardly climb, changes nothing for them
+- 1–1.5 Msun now take 0.6–1.1 of the time of the models of Miller Bertolami from an envelope of 1% to 7080 K, not a third to a
+  half. 2, 3 and 4 Msun still take a third, a sixth and a thirteenth of it, as the superwind goes on at full strength until the
+  pulsation quickens
+- 5 Msun is the one star that has to throw its envelope off. In the bright decades after its thirteenth pulse, at 900 R☉ and 32
+  500 L☉ with 1.64 Msun of envelope, its steps were down to hours, and then no state in balance led on. From the quiet before
+  that pulse 1.76 Msun go in 3.2 years
+- 4 Msun goes to its end by its wind alone
+- what hydrogen a white dwarf has left sets how long it cools. Over the 21 white dwarfs of 0.534–0.603 Msun of these runs and of
+  the three sets before, the time to 10⁻³ L☉ is 761 Myr and 7.3 Myr more for every percent of the light that hydrogen gives
+  between 0.1 and 10⁻³ L☉, with a scatter of 19 Myr
+- four of the ten that cross to the hot side have a last helium flash after they left the branch, and two of these come out of
+  it without the hydrogen of their surfaces. 2 Msun had it as a young white dwarf, 2.5 Msun 35 years after it had left. As
+  giants of 100 R☉ and 5600 K their convective envelopes reach down into the helium and carbon under them, and X falls from 0.68
+  and 0.67 to 0.011 and 0.005: stars like those of type PG 1159. Cooler than 12 000 K their atmospheres, of 70% helium and
+  25–27% carbon, are far beyond the opacity tables (log R = 2.4–2.9, the tables end at 1), and there both tracks end, at 0.002
+  L☉
+- 1.2 and 1.5 Msun live shorter with less overshooting or none, 4.36 and 2.27 Gyr on the main sequence, not 5.33 and 2.65
 
 ## The reports
 
@@ -471,5 +564,6 @@ which is not in the repository; [running.md](running.md) tells how long each run
 - Silva Aguirre et al. 2020 (1 Msun by nine codes: tables C.1 and C.2); Bahcall, Pinsonneault & Basu 2001 (the Sun without
   settling); Rees & Izzard 2024 (what stops the largest giants)
 - Physics: Acharya et al. 2025 and Adelberger et al. 2011 (the CNO cycle); Iglesias & Rogers 1996; Ferguson et al. 2005; Hummer
-  & Mihalas 1988; Chabrier & Potekhin 1998; Yakovlev & Urpin 1980; Itoh et al. 1996; Caughlan & Fowler 1988; Kippenhahn, Weigert
+  & Mihalas 1988; Chabrier & Potekhin 1998; Yakovlev & Urpin 1980; Itoh et al. 1996; Caughlan & Fowler 1988 (³He and ⁷Be);
+  deBoer et al. 2017 (¹²C(α,γ)¹⁶O); Li 2025 (the wind of giants); Claret & Torres 2016, 2019 (overshooting); Kippenhahn, Weigert
   & Weiss 2012; Reimers 1975; Blöcker 1995; Paxton et al. 2013 (MLT++)

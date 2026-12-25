@@ -69,7 +69,7 @@ const diagram = tracks => {
     const heaviest = Math.max(...tracks.map(t => t.M));
     for (const { M, history: [h] } of tracks) {
         out.push(`<circle cx="${X(h.Teff).toFixed(1)}" cy="${Y(h.L).toFixed(1)}" r="5" fill="${color(h.Teff)}" stroke="${ink.page}" stroke-width="2"/>`);
-        if (![0.9, 1.2].includes(M)) text(X(h.Teff) - 13, Y(h.L) + (M === 10 ? -4 : M === heaviest ? 24 : 22), M === heaviest ? `${M} M☉` : String(M), { size: 20, fill: ink.text, anchor: 'end', halo: true });
+        if (![0.9, 1.2].includes(M)) text(X(h.Teff) - 13, Y(h.L) + (M === 10 ? 26 : M === heaviest ? -12 : 22), M === heaviest ? `${M} M☉` : String(M), { size: 20, fill: ink.text, anchor: 'end', halo: true });
     }
     out.push(`<circle cx="${X(5772).toFixed(1)}" cy="${Y(1).toFixed(1)}" r="8" fill="none" stroke="#ffffff" stroke-width="2"/><circle cx="${X(5772).toFixed(1)}" cy="${Y(1).toFixed(1)}" r="1.8" fill="#ffffff"/>`);
     // the axes and the names of the regions
@@ -79,7 +79,7 @@ const diagram = tracks => {
     text((m.left + width - m.right) / 2, height - 18, 'Effective temperature, K', { size: 24, fill: ink.text });
     text(36, (m.top + height - m.bottom) / 2, 'Luminosity, L☉', { size: 24, fill: ink.text, rotate: -90 });
     const nuclei = all.reduce((L, h) => h.Teff > 3.5e4 && h.Teff < 1.1e5 ? Math.max(L, h.L) : L, 1.6e4); // their name goes above their tracks
-    for (const [T, L, label, anchor] of [[13500, 22, 'main sequence', 'end'], [2420, 1.9e5, 'red supergiants', 'end'], [2330, 1.4e3, 'AGB', 'end'], [3420, 38, 'red giants', 'start'], [62000, 1.45 * nuclei, 'nuclei of planetary nebulae', 'middle'], [40000, 0.06, 'white dwarfs', 'end']])
+    for (const [T, L, label, anchor] of [[13500, 22, 'main sequence', 'end'], [2420, 1.9e5, 'red supergiants', 'end'], [2330, 1.4e3, 'AGB', 'end'], [3420, 38, 'red giants', 'start'], [62000, 1.9 * nuclei, 'nuclei of planetary nebulae', 'middle'], [40000, 0.06, 'white dwarfs', 'end']])
         text(X(T), Y(L), label, { size: 24, fill: ink.strong, anchor, halo: true });
     return done();
 };

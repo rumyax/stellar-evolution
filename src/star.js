@@ -1,5 +1,6 @@
-import { G, Lsun, Msun, Rsun, a, c } from './constants.js';
+import { G, Lsun, Msun, Rsun, a, c, sigma } from './constants.js';
 import { bothEnds, cellMasses, faceMasses, fallAcross, gatherer, remesh } from './mesh.js';
+import { hot } from './physics.js';
 import { atMassFraction, laneEmden } from './polytrope.js';
 import { newton } from './solver.js';
 
@@ -48,18 +49,24 @@ export const work = (P, rho, P0, rho0) => {
 };
 
 // Newton iterations on the model (changed in place) until it satisfies its equations. In a time step from a previous model dt
-// earlier (ρ, P and u of its cells, the same mass shells, at their new composition) the shells also release the heat they lose,
-// by the first law: ε_grav = −(Δu + ∫P d(1/ρ)) / dt. Taking u from the equation of state at both ends, and the work along a path
-// between them, keeps the heat right however far a shell moves in a step, as when it sinks from a red giant's envelope into its
+// earlier (ρ, P and u of its cells, the same mass shells, at their new composition) the shells also give off the heat they lose,
+// by the first law −(Δu + ∫P d(1/ρ)). Taking u from the equation of state at both ends, and the work along a path between them,
+// keeps the heat right however far a shell moves in a step, as when it sinks from a red giant's envelope into its
 // degenerate core. A cell is computed again only when its ln ρ or ln T change: of the perturbed points of the Jacobian, those of
 // the other unknowns leave all cells as they were.
 //
-// No layer gives off that heat faster than in the time it would take to fall, √(r³ / Gm): in a shorter step it is spread over that
-// time. Where hydrogen recombines under the surface of a giant, at 4000–9000 K, κ hangs so steeply on T that the layer flares up or
-// dies down by a factor of e within some ten hours. A real envelope takes months to fall and cannot follow; it pulsates instead, as
-// Mira does. A star in balance at all times would follow, and in the short steps that a helium flash asks for its surface would run
-// away. Healthy envelopes do not notice: they change over many falls. `pace` is the share of the fall that is to be the least, 1 but
-// after failed steps (see evolve)
+// That heat goes into the light with a delay: what a layer gives off joins what it owes, and it pays that off at the rate
+// owed / fall, where fall = √(r³ / Gm) is the time it would take to fall: d owed / dt = given off − owed / fall. The delay is a
+// second in the core and months under the surface of a giant. There, where hydrogen recombines at 4000–9000 K, κ hangs so steeply
+// on T that a layer in balance at all times flares up or dies down by a factor of e within some ten hours, and in the short steps
+// that a helium flash asks for the surface runs away. A real envelope takes months to fall and cannot follow; it pulsates instead,
+// as Mira does. With the delay such a disturbance dies out within a fall. Healthy envelopes do not notice, as they change over many
+// falls. Nothing is lost: a layer still owes what a short step leaves unpaid. `previous.owed` (erg/g) has it from the step before,
+// the model takes along its own
+//
+// With `previous.w` the heat is of second order in dt (BDF2 for steps of any length): the rate at the end of a step is the mean
+// over the step and w = dt / (dt + the last dt) times what that mean has changed by since the last step, when it was
+// `previous.gave` (erg/g/s; NaN where matter has flowed through the cell, for which the mean must do)
 //
 // With `float` the mesh floats from the cell float.from up (see mesh.regrid), and a block has two more unknowns. One is the place
 // of the outer face of the cell: the mass between it and the face `from`, or the surface, whichever is less, in units of the cell
@@ -70,8 +77,8 @@ export const work = (P, rho, P0, rho0) => {
 // The matter flows through these cells, so each piece of it gives off its heat from the state of the cell it was in before:
 // `previous` then has the masses dm of the old cells and the mass `lost` from the surface since (g), and may have other cells
 // there
-export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, ...options } = {}) => {
-    const { M, physics, X, C, O, CN } = model, N = model.dm.length, dm = Float64Array.from(model.dm), { m } = faceMasses(dm, M), Lscale = model.L[N];
+export const solve = (model, { previous = null, dt = 0, float = null, ...options } = {}) => {
+    const { M, physics, X, C, O, CN } = model, N = model.dm.length, dm = Float64Array.from(model.dm), { m } = faceMasses(dm, M), Lscale = model.L[N], windy = hot((Lscale / (4 * Math.PI * sigma)) ** 0.25 / Math.exp(model.lnR[N] / 2));
     const nv = float ? 6 : 4, from = float ? float.from : N, unit = model.dm.slice(), y = new Float64Array(N * nv);
     // the masses of the floating part below and above its faces; the unknown of a face is the smaller of the two at the start
     const ends = bothEnds(dm, from), { below, above } = ends, floating = above[from], deep = Array.from(below, (x, j) => x < above[j]);
@@ -99,9 +106,10 @@ export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, 
         }
     };
     const lnP = new Float64Array(N), lnR = new Float64Array(N + 1), gather = float && previous ? gatherer(previous.dm, from, previous.lost, true) : null;
-    // the heat a gram of old cell j takes up to get to the state of a cell now
-    const taken = (cell, j) => cell.u - previous.u[j] + work(cell.P, cell.rho, previous.P[j], previous.rho[j]);
-    const states = new Array(N), known = new Float64Array(2 * N).fill(NaN);
+    // the heat a gram of old cell j takes up to get to the state of a cell now, less what it owes
+    const { owed, gave, w = 0 } = previous ?? {};
+    const taken = (cell, j) => cell.u - previous.u[j] + work(cell.P, cell.rho, previous.P[j], previous.rho[j]) - owed[j];
+    const states = new Array(N), known = new Float64Array(2 * N).fill(NaN), owes = new Float64Array(N), gives = new Float64Array(N);
     let photosphere = null, photosphereAt = [NaN, NaN];
     const residual = (y, F, base) => {
         const cells = base ? states : states.slice();
@@ -121,9 +129,15 @@ export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, 
         for (let k = 0; k < N; k++) lnP[k] = Math.log(cells[k].P), lnR[k + 1] = y[nv * k + 2];
         for (let k = 0; k < N; k++) {
             const o = nv * k, r = Math.exp(lnR[k + 1]), L = y[o + 3] * Lscale, cell = cells[k];
-            const time = Math.max(dt, pace * Math.sqrt(r ** 3 / (G * m[k + 1])));
-            const grav = !previous ? 0 : k >= from ? -gather(k, ends, dm[k], j => taken(cell, j)) / dm[k] / time
-                : previous.lnT ? -cell.cP * cell.T * (y[o + 1] - previous.lnT[k] - cell.gradAd * (lnP[k] - previous.lnP[k])) / time : -taken(cell, k) / time;
+            let grav = 0, time = 1;
+            if (previous) {
+                // what a gram has given off and owes; what of it the last step stands for, if this one is of second order; the rate
+                const off = k >= from ? -gather(k, ends, dm[k], j => taken(cell, j)) / dm[k]
+                    : previous.lnT ? owed[k] - cell.cP * cell.T * (y[o + 1] - previous.lnT[k] - cell.gradAd * (lnP[k] - previous.lnP[k])) : -taken(cell, k);
+                const fall = Math.sqrt(r ** 3 / (G * m[k + 1])), known = k < from && w > 0 && !Number.isNaN(gave[k]), v = known ? w / (1 + w) : 0, before = known ? v * gave[k] : 0;
+                time = fall + (1 - v) * dt, grav = (off - dt * before) / time;
+                if (base) owes[k] = grav * fall, gives[k] = k < from ? (1 - v) * grav + before : NaN;
+            }
             if (base && gather && k >= from) {
                 const shift = 1e-4 * dm[k];
                 shifted[k] = (gather(k, ends, dm[k], j => taken(cell, j), shift) / time + grav * dm[k]) / shift / Lscale;
@@ -134,7 +148,7 @@ export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, 
                 const face = faceState(cells, dm, k), mass = m[k + 1], next = cells[k + 1];
                 F[o + 2] = lnP[k] - Math.log(next.P + G * mass * (dm[k] + dm[k + 1]) / (8 * Math.PI * r ** 4));
                 const gradRad = 3 * face.kappa * L * face.P / (16 * Math.PI * a * c * G * mass * face.T ** 4);
-                const grad = physics.gradient(gradRad, face.gradAd, { ...face, g: G * mass / (r * r) });
+                const grad = physics.gradient(gradRad, face.gradAd, { ...face, g: G * mass / (r * r), hot: windy });
                 F[o + 3] = y[o + 1] - y[o + 1 + nv] - grad * (lnP[k] - lnP[k + 1]);
             } else {
                 let ph = photosphere;
@@ -143,7 +157,7 @@ export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, 
                     if (base) photosphere = ph, photosphereAt = [r, L];
                 }
                 const gradRad = 3 * cell.kappa * L * cell.P / (16 * Math.PI * a * c * G * M * cell.T ** 4);
-                const grad = physics.gradient(gradRad, cell.gradAd, { ...cell, g: G * M / (r * r) });
+                const grad = physics.gradient(gradRad, cell.gradAd, { ...cell, g: G * M / (r * r), hot: windy });
                 F[o + 2] = lnP[k] - Math.log(ph.P + G * M * dm[k] / (8 * Math.PI * r ** 4));
                 F[o + 3] = y[o + 1] - Math.log(ph.T) - grad * (lnP[k] - Math.log(ph.P));
             }
@@ -174,7 +188,7 @@ export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, 
         }
     };
     const result = newton({
-        y, nb: N, nv, residual, ...float ? { chain } : {}, ...options,
+        y, nb: N, nv, residual, ...float ? { chain, noise: i => i % nv === 3 ? 1e-7 : 1e-5 } : {}, ...options, // of L a thousandth
         step: (i, y) => i % nv === 3 ? 1e-7 * Math.max(Math.abs(y[i]), 1e-10) : i % nv === 4 ? 1e-6 : 1e-7,
         // L to 10⁻⁴ of itself or of a tenth of the surface's (a degenerate core has hardly any): in steps of hours, the heat of a
         // shell, a difference of internal energies over dt, carries the last digits of the equation of state up to a millionth of
@@ -191,6 +205,7 @@ export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, 
         }
     });
     for (let k = 0; k < N; k++) model.lnRho[k] = y[nv * k], model.lnT[k] = y[nv * k + 1], model.lnR[k + 1] = y[nv * k + 2], model.L[k + 1] = y[nv * k + 3] * Lscale;
+    if (previous) residual(y, new Float64Array(N * nv), true), model.owed = owes, model.gave = gives; // at the solution
     if (float) masses(y), model.dm.set(dm);
     return result;
 };
@@ -252,7 +267,7 @@ const at = (xs, ys, x) => {
 // faces the gradients, faces 1..N−1 between cells, face N over the half cell under the photosphere.
 export const describe = model => {
     const { M, physics, dm, lnRho, lnT, lnR, L, X, C, O, CN } = model, N = dm.length, { inside, m } = faceMasses(dm, M), Z = physics.settings.Z;
-    const R = Math.exp(lnR[N]), Ls = L[N], ph = physics.photosphere(M, R, Ls, X[N - 1]);
+    const R = Math.exp(lnR[N]), Ls = L[N], ph = physics.photosphere(M, R, Ls, X[N - 1]), windy = hot(ph.T);
     const states = Array.from(dm, (_, k) => cellState(physics, Math.exp(lnRho[k]), Math.exp(lnT[k]), X[k], C[k], O[k], CN[k]));
     const cell = states.map((s, k) => ({
         q: (inside[k] + dm[k] / 2) / M, r: Math.cbrt((Math.exp(3 * lnR[k]) + Math.exp(3 * lnR[k + 1])) / 2) / R,
@@ -263,7 +278,7 @@ export const describe = model => {
     for (let k = 1; k <= N; k++) {
         const state = k < N ? faceState(states, dm, k - 1) : states[N - 1], r = Math.exp(lnR[k]);
         const gradRad = 3 * state.kappa * L[k] * state.P / (16 * Math.PI * a * c * G * m[k] * state.T ** 4);
-        const g = G * m[k] / (r * r), grad = physics.gradient(gradRad, state.gradAd, { ...state, g });
+        const g = G * m[k] / (r * r), grad = physics.gradient(gradRad, state.gradAd, { ...state, g, hot: windy });
         face.push({ q: inside[k] / M, r: r / R, L: L[k] / Ls, gradRad, gradAd: state.gradAd, grad, hp: state.P / (state.rho * g) / R });
     }
     // convective zones, their bounds where ∇rad − ∇ad changes sign between faces; a zone at the first face reaches the center

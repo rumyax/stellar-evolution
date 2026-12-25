@@ -70,6 +70,13 @@ const tunnelling = (Z1Z2, A, S0, S1, S2) => {
 const mH = 1.007825, mN = 14.003074, mO = 15.994915;
 const onNitrogen = S0 => tunnelling(7, mH * mN / (mH + mN), 1e-3 * S0, -3.3e-3 * S0 / 1.66, 4.4e-2 * S0 / 1.66), onOxygen = tunnelling(8, mH * mO / (mH + mO), 1.09e-2, -4.9e-2, 0.311);
 
+// N_A⟨σv⟩ of ¹²C(α,γ)¹⁶O by deBoer et al. (2017), who fitted all its measurements together: the formula of their table XXVI, which
+// keeps within 1.5% of their rate at 60–250 MK, where helium burns, and within 4% up to 1 GK. They hold it known to some 20%
+const onCarbon = T9 => {
+    const t13 = Math.cbrt(T9), lnT9 = Math.log(T9);
+    return Math.exp(24.1 - 32 / t13 - 5.9 * t13 + 1.8 * T9 - 0.17 * T9 * t13 * t13 - 2 / 3 * lnT9) + Math.exp(7.4 - 30 / T9 - 1.5 * lnT9);
+};
+
 // The nuclei of the CNO cycle in the metals of Grevesse & Noels (1993), the mixture of the opacity tables, of which 0.1733 is
 // carbon, 0.0532 nitrogen and 0.4823 oxygen; as a mass of ¹⁴N, since nearly all of them wait as that for the slowest reaction
 // of the cycle, ¹⁴N(p,γ)¹⁵O. At first (`start`) they are the carbon and nitrogen: a star burns its carbon into nitrogen before
@@ -82,7 +89,7 @@ const cycling = Z => {
 
 // Energy release of nuclear burning, erg g⁻¹ s⁻¹: hydrogen by the pp chain (Kippenhahn, Weigert & Weiss 2012, §18.5) and by the
 // CNO cycle, at the pace of its nitrogen, of which CN is the mass fraction (see cycling); helium by the triple alpha (Kippenhahn
-// et al.) and by ¹²C(α,γ)¹⁶O (Caughlan & Fowler 1988, times 1.7), each with its screening; and the plasma neutrinos taken away.
+// et al.) and by ¹²C(α,γ)¹⁶O, each with its screening; and the plasma neutrinos taken away.
 // With them the share of the oxygen of the metals that joins the cycle in a second (`joining`); the 3.6 MeV a nucleus gives as it
 // does, 5·10⁻⁴ of what hydrogen gives, are left out. The state of the gas gives the electron density and degeneracy for the
 // screening.
@@ -111,13 +118,7 @@ const burning = (rho, T, X, C, O, CN, Z, state, neutrinos, nitrogen) => {
     const protons = X > 0 && T9 > 2e-3 ? rho * X / mH : 0; // mol cm⁻³
     const cno = protons && protons * CN / (mN * amu) * nitrogen(T9) * screen(1, 7, ctx) * QCNO, joining = protons && protons * onOxygen(T9) * screen(1, 8, ctx);
     const alpha = Y > 0 && T8 > 0.3 ? 5.09e11 * screen(2, 2, ctx) * screen(2, 4, ctx) * rho * rho * Y ** 3 / T8 ** 3 * Math.exp(-44.027 / T8) : 0;
-    let carbon = 0;
-    if (Y > 0 && C > 0 && T9 > 0.03) {
-        const rate = 1.7 * (1.04e8 / (T9 * T9 * (1 + 0.0489 / t23) ** 2) * Math.exp(-32.120 / t13 - (T9 / 3.496) ** 2)
-            + 1.76e8 / (T9 * T9 * (1 + 0.2654 / t23) ** 2) * Math.exp(-32.120 / t13)
-            + 1.25e3 / T9 ** 1.5 * Math.exp(-27.499 / T9) + 1.43e-2 * T9 ** 5 * Math.exp(-15.541 / T9)); // N_A⟨σv⟩, cm³ mol⁻¹ s⁻¹
-        carbon = screen(2, 6, ctx) * rho * C * Y * rate / (48 * amu) * 7.162 * MeV; // reactions per gram and second, times Q
-    }
+    const carbon = Y > 0 && C > 0 && T9 > 0.03 ? screen(2, 6, ctx) * rho * C * Y * onCarbon(T9) / (48 * amu) * 7.162 * MeV : 0; // reactions per gram and second, times Q
     return { pp, ppRelease, cno, joining, alpha, carbon, neutrino: neutrinos && ne > 0 ? plasmaNeutrinos(rho, T, ne) : 0 };
 };
 
@@ -150,6 +151,15 @@ const eddington = (grad, gradAd, beta) => {
     return gradAd + excess / Math.sqrt(Math.sqrt(1 + (excess / room) ** 4));
 };
 
+// On the hot nuclei of 0.6–0.9 Msun, at 100 000–300 000 K, iron makes the outer layers so opaque that the light could hold up more than
+// their whole weight. No atmosphere is in balance then, and the layers below are only as a skin that swells to several times the star,
+// with next to no gas, as models of Wolf–Rayet stars do, until near 100 000 K there is no such balance either and the skin falls in.
+// A real star blows a wind from there. So on a hot star, from 80 000 K and in full from 100 000 K on, the light holds no more than
+// 95% of the weight of a layer, coming to that smoothly from 90% on: `holds` of the share that it could. Sooner this rule would take
+// years off the crossing of the heaviest nuclei, whose size hangs on what the light holds up
+export const hot = Teff => Math.min(1, Math.max(0, (Teff - 8e4) / 2e4));
+const holds = share => share < 0.9 ? share : 0.95 - Math.max(0, 1 - share) ** 2 / 0.2;
+
 // Energy released per gram of fuel, the neutrinos taken away: hydrogen burned to helium, of the 26.73 MeV per ⁴He 26.20 in pp I,
 // 25.67 in pp II, 19.20 in pp III (burning gives the share of each, ppRelease) and 25.02 in the CNO cycle; helium burned to
 // carbon, 7.275 MeV per ¹²C; per gram of oxygen made from carbon and helium, 7.162 MeV per ¹⁶O
@@ -164,7 +174,7 @@ export const releaseAlpha = 7.275 * MeV / (12 * amu), releaseCarbon = 7.162 * Me
 //   convective); mltpp: convection carries what radiation cannot under the Eddington limit (see eddington)
 //   neutrinos: whether plasma neutrinos cool the gas
 //   nitrogen: S(0) of ¹⁴N(p,γ)¹⁵O, keV b: 1.68 by Solar fusion III; about 3.2 in the works before 2004, such as NACRE
-//   overshoot: how far convective cores mix beyond their edge, in pressure scale heights (see evolution.mix)
+//   overshoot: how far convective cores mix beyond their edge at most, in pressure scale heights (see evolution.overshooting)
 // Its functions take the local composition last: the mass fractions of hydrogen X, and of carbon C and oxygen O made by burning
 // helium (0 by default); helium is the rest. The radiative opacity counts that carbon and oxygen as metals, up to Z = 0.1, and is
 // linear in them between the tables. Only the burning asks for the nuclei of the CNO cycle among the metals, CN; `cycle` tells how
@@ -197,8 +207,11 @@ export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tabl
         density: (P, T, X, C = 0, O = 0, guess = null) => Math.exp(invert(x => Math.log(gas.pressure(Math.exp(x), T, X, C, O)), Math.log(P),
             guess ?? Math.log(Math.max(P - a * T ** 4 / 3, 1e-3 * P) * 0.6 * amu / (k * T)))),
         temperature: (P, rho, X) => Math.exp(invert(x => Math.log(gas.pressure(rho, Math.exp(x), X)), Math.log(P), Math.log(P * 0.6 * amu / (rho * k)))),
-        // ∇ of the gas given ∇rad and ∇ad, and for the mixing length its local state: P, T, ρ, κ, cP, δ, β, gravity g
-        gradient: (gradRad, gradAd, { P, T, rho, kappa, cP, delta, beta, g }) => {
+        // ∇ of the gas given ∇rad and ∇ad, and for the mixing length its local state: P, T, ρ, κ, cP, δ, β, gravity g; and how far
+        // the star is a hot one (see holds; the light could hold 4(1 − β)∇rad of the weight, as in eddington)
+        gradient: (gradRad, gradAd, { P, T, rho, kappa, cP, delta, beta, g, hot = 0 }) => {
+            const share = 4 * (1 - beta) * gradRad;
+            if (hot > 0 && share > 0.9) gradRad *= 1 - hot * (1 - holds(share) / share);
             if (convection !== 'mlt') return Math.min(gradRad, gradAd);
             const H = P / (rho * g), l = alpha * H;
             const grad = mixingLength(gradRad, gradAd, 3 * a * c * T ** 3 / (cP * rho * rho * kappa * l * l) * Math.sqrt(8 * H / (g * delta)));
@@ -208,20 +221,21 @@ export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tabl
     // The photosphere of a star of mass M, radius R and luminosity L, where a grey atmosphere, T⁴ = ¾Teff⁴(τ + ⅔) (Eddington), has
     // τ = 2/3 and T = Teff. Its pressure is the weight of the gas above, dP/dτ = g/κ; the light takes σTeff⁴/c of that, and the
     // rest is integrated for the pressure of the gas from τ = 10⁻³ down, by the trapezoidal rule in ln τ, each step solved for ρ as
-    // κ hangs on it (24 steps: to 0.3%). The κ of the photosphere will not do for the whole atmosphere: higher up, where there is less
+    // κ hangs on it (24 steps: to 0.3%; to 0.5% on the hottest nuclei and 1% on giants below 2800 K). The κ of the photosphere will not do for the whole atmosphere: higher up, where there is less
     // H⁻, it is far lower. With it the pressure came out 1.6 times too low in the Sun and up to 5 times in stars that leave the giants
-    // at 6000–8000 K, and cool stars 5% too large
+    // at 6000–8000 K, and cool stars 5% too large. On hot stars the light holds no more than 95% of the weight (see holds)
     physics.photosphere = (M, R, L, X) => {
         const T = (L / (4 * Math.PI * sigma * R * R)) ** 0.25, g = G * M / (R * R), light = sigma * T ** 4 / c, top = 1e-3, steps = 24, h = Math.log(2 / 3 / top) / steps;
         let tau = top, t = 0, lnRho = 0, P = 0, push = 0; // of the gas: its pressure, and dP/d ln τ
-        const gasAt = x => gas.pressure(Math.exp(x), t, X) - a * t ** 4 / 3, pushAt = x => tau * (g / physics.opacity(Math.exp(x), t, X) - light);
+        const windy = hot(T), held = weight => light < 0.9 * weight ? light : light + windy * (weight * holds(light / weight) - light); // both over τ, dyn/cm²
+        const gasAt = x => gas.pressure(Math.exp(x), t, X) - a * t ** 4 / 3, pushAt = x => { const weight = g / physics.opacity(Math.exp(x), t, X); return tau * (weight - held(weight)); };
         for (let i = 0; i <= steps; i++) {
             if (i) tau = top * Math.exp(i * h);
             t = T * (0.75 * (tau + 2 / 3)) ** 0.25;
             if (i) {
                 const known = P + h / 2 * push;
                 lnRho = invert(x => (gasAt(x) - h / 2 * pushAt(x) - known) / P, 0, lnRho + h / 2);
-            } else lnRho = invert(x => Math.log((gasAt(x) + top * light) * physics.opacity(Math.exp(x), t, X)), Math.log(top * g), Math.log(top * g / 0.34 * 0.6 * amu / (k * t)));
+            } else lnRho = invert(x => { const kappa = physics.opacity(Math.exp(x), t, X); return Math.log((gasAt(x) + top * held(g / kappa)) * kappa); }, Math.log(top * g), Math.log(top * g / 0.34 * 0.6 * amu / (k * t)));
             P = gasAt(lnRho), push = pushAt(lnRho);
         }
         const rho = Math.exp(lnRho);

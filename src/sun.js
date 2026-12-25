@@ -53,7 +53,7 @@ if (!existsSync(calibrated)) await calibrate();
 const { Y0, alpha, physics } = JSON.parse(readFileSync(calibrated, 'utf8'));
 
 // the calibrated Sun from its zero-age main sequence on, by default until it is a white dwarf of 10⁻³ L☉
-if (!existsSync(join(dir, 'track.json'))) {
+if (!existsSync(join(dir, 'track.json')) || JSON.parse(readFileSync(join(dir, 'track.json'), 'utf8')).error) {
     const [{ error }] = await runAll([{ M: 1, physics, options: { cells, maxAge: 2e10, profiles, until, reimers, blocker }, save: { dir, name: '' } }], 1);
     if (error) throw new Error(error);
 }

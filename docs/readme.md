@@ -16,7 +16,7 @@ outputs. These pages are the engineering notebook behind it: how the code works,
 ## Getting started
 
 1. Read the status at the top of [report.md](report.md) and the open problems in [roadmap.md](roadmap.md).
-2. Check that everything works: `npm run checks` (about a minute). Run it again after any change of the code.
+2. Check that everything works: `npm run checks` (under four minutes). Run it again after any change of the code.
 3. Before a long run, read [running.md](running.md): what each run takes in hours and memory on the development laptop.
 4. Before changing the numerics, read [numerics.md](numerics.md): several reasonable-looking fixes made things worse.
 5. To work on a failure, start from the state kept before it (`restart-<M>.json` of a run of tracks, `restart.json` of the Sun;

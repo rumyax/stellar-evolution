@@ -9,16 +9,17 @@ import { join } from 'node:path';
 // and at its end:
 //   end<name>.json                   its last model in full (profile-end.json for the Sun)
 //   restart<name>.json               its state 200–400 steps before the end, to look into a failure from
-//   track<name>.json                 why it ended, its steps, failures and seconds
+//   track<name>.json                 why it ended, its steps, failures and seconds; and when it began to throw its envelope off and
+//                                    how much there was, if it did
 // The name is -<M> for the track of M Msun and empty for the Sun.
 
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 // written aside and then moved into place, so that a run killed meanwhile leaves no half of a file
-const write = (path, data) => {
-    writeFileSync(`${path}.part`, JSON.stringify(data));
+const place = (path, text) => {
+    writeFileSync(`${path}.part`, text);
     renameSync(`${path}.part`, path);
 };
-const lines = records => records.map(r => `${JSON.stringify(r)}\n`).join('');
+const write = (path, data) => place(path, JSON.stringify(data)), lines = records => records.map(r => `${JSON.stringify(r)}\n`).join('');
 
 // a run belongs to one process at a time (run.pid, gone with it): a second one, carrying on a run that still goes, would garble its files
 const claim = dir => {
@@ -61,20 +62,23 @@ export const keeper = (dir, name, M) => {
     const file = kind => join(dir, kind), history = file(`history${name}.jsonl`), state = file(`state${name}.json`), track = file(`track${name}.json`);
     const start = existsSync(state) ? read(state) : null, began = performance.now();
     if (start) start.history = readHistory(history, start.steps + 1);
-    writeFileSync(history, lines(start?.history ?? [])); // the records past the state go: their steps will be taken again
+    if (start && start.history.length <= start.steps) throw new Error(`${history} ends before the state in ${state}, at step ${start.history.length - 1} of ${start.steps}`);
+    place(history, lines(start?.history ?? [])); // the records past the state go: their steps will be taken again
     rmSync(track, { force: true });
-    let written = start?.history.length ?? 0;
+    let written = start?.history.length ?? 0, last = start?.history.at(-1);
     const seconds = () => (start?.seconds ?? 0) + (performance.now() - began) / 1000;
     const onKeep = (now, records) => {
-        appendFileSync(history, lines(records.slice(written)));
-        written = records.length;
+        const back = written && records[written - 1] !== last; // a star that went back has other records since
+        if (!back) appendFileSync(history, lines(records.slice(written)));
         write(state, { ...now, seconds: seconds() });
+        if (back) place(history, lines(records)); // after the state: the old history begins with the same records up to it
+        written = records.length, last = records.at(-1);
     };
     const onProfile = p => write(file(p.last ? (name ? `end${name}.json` : 'profile-end.json') : `profile${name}-${+(p.age / 1e9).toFixed(3)}.json`), p);
-    const finish = ({ reason, error, steps, failures, history: records, restart, state: last }) => {
-        if (!error) onKeep(last, records);
+    const finish = ({ reason, error, steps, failures, thrown, history: records, restart, state: end }) => {
+        if (!error) onKeep(end, records);
         if (restart) write(file(`restart${name}.json`), restart);
-        const brief = { M, reason, error, steps, failures, seconds: seconds() };
+        const brief = { M, reason, error, steps, failures, ...thrown ? { thrown } : {}, seconds: seconds() };
         write(track, brief);
         return { ...brief, last: records?.at(-1) };
     };
@@ -86,8 +90,8 @@ const readStar = (dir, name) => {
     const history = join(dir, `history${name}.jsonl`), track = join(dir, `track${name}.json`), state = join(dir, `state${name}.json`);
     if (existsSync(track)) { const t = read(track); return { ...t, history: t.history ?? (existsSync(history) ? readHistory(history) : []) }; }
     if (!existsSync(state)) return null;
-    const { steps, failures, seconds } = read(state);
-    return { reason: 'under way', steps, failures, seconds, history: readHistory(history, steps + 1) };
+    const { steps, failures, thrown, seconds } = read(state);
+    return { reason: 'under way', steps, failures, ...thrown ? { thrown } : {}, seconds, history: readHistory(history, steps + 1) };
 };
 
 // the tracks of a run by mass (runs made before the stars wrote their own files have them all in tracks.json)

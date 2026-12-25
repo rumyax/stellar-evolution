@@ -28,7 +28,7 @@ export const physicsText = ({ eos, opacity, convection, alpha, overshoot = 0, ne
     eos === 'saha' ? 'equation of state with the ionization of H and He (Saha), degenerate relativistic electrons, pressure ionization and the Coulomb energy of the ions' : 'fully ionized ideal gas plus radiation',
     opacity === 'tables' ? 'OPAL and Ferguson et al. (2005) opacity tables with electron conduction' : 'opacities by Kramers-like formulas',
     convection === 'mlt' ? `mixing-length convection, α = ${+alpha.toPrecision(4)}${mltpp ? ', its gradient held under the Eddington limit' : ''}` : 'adiabatic convection',
-    ...overshoot > 0 ? [`convective cores overshooting by ${overshoot} H_P`] : [],
+    ...overshoot > 0 ? [`convective cores overshooting by ${overshoot} H_P when they burn helium, and when they burn hydrogen in stars from 2 M☉ on, less below and not at all up to 1.2 M☉`] : [],
     `burning of hydrogen (the pp chain by its branches, the CNO cycle${nitrogen === 1.68 ? '' : ` with S(0) = ${nitrogen} keV b for ¹⁴N + p`}) and helium (3α, ¹²C + α)${neutrinos ? ', plasma neutrinos' : ''}`
 ].join('; ');
 

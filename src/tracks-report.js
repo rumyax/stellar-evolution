@@ -47,6 +47,9 @@ export const renedo = [[-2, 0.17e9], [-3, 0.80e9], [-4, 4.1e9]];
 export const millerBertolami = [[1, 0.5281, 9.14e3, 24.9e3], [1.25, 0.5615, 4.09e3, 5.97e3], [1.5, 0.5760, 3.39e3, 4.49e3],
     [2, 0.5804, 2.27e3, 1.99e3], [3, 0.6573, 1.21e3, 378], [4, 0.8328, 587, 49.9]];
 
+// the envelope a star threw off (see evolve), Msun, if it did get rid of it
+export const threw = ({ thrown, history }) => thrown && history.at(-1).envelope < thrown.envelope / 10 ? thrown.envelope : null;
+
 // the mass a track leaves: as a white dwarf, all of it; at the tip of the asymptotic giant branch or past it, wherever the track ended
 // or is now, the core without its envelope, the white dwarf to be; Msun
 export const remnant = t => {
@@ -210,7 +213,7 @@ export const tracksReport = ({ settings, wind = {}, tracks, ages, kippenhahn, un
     const rows = ok.map(t => {
         const a = t.history[0], b = t.history.at(-1), life = lifetime(t), hurley = solar ? hurleyMS(t.M) : null;
         return `<tr><td>${format(t.M)}</td><td>${life ? ageText(life) : `> ${ageText(b.age)}`}</td><td class="muted">${hurley ? ageText(hurley) : '–'}</td><td>${life && hurley ? format(life / hurley) : '–'}</td>`
-            + `<td class="text">${ends[t.reason] ?? t.reason}</td><td>${ageText(b.age)}</td><td>${format(a.L)} → ${format(b.L)}</td><td>${Math.round(a.Teff).toLocaleString('en-US')} → ${Math.round(b.Teff).toLocaleString('en-US')}</td><td>${format(a.R)} → ${format(b.R)}</td>`
+            + `<td class="text">${ends[t.reason] ?? t.reason}${threw(t) ? `; its last ${format(threw(t))} M☉ of envelope thrown off` : ''}</td><td>${ageText(b.age)}</td><td>${format(a.L)} → ${format(b.L)}</td><td>${Math.round(a.Teff).toLocaleString('en-US')} → ${Math.round(b.Teff).toLocaleString('en-US')}</td><td>${format(a.R)} → ${format(b.R)}</td>`
             + `<td>${b.heliumCore !== undefined ? format(b.heliumCore * (b.M ?? t.M)) : '–'}</td><td>${format(b.M ?? t.M)}</td><td>${remnant(t) ? format(remnant(t)) : '–'}</td><td>${t.steps}</td><td>${t.seconds.toFixed(1)}</td></tr>`;
     }).join('');
     const failed = tracks.filter(t => t.error).map(t => `${mass(t.M)}: ${escape(t.error)}`).join('; ');

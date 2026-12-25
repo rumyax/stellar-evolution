@@ -9,9 +9,10 @@ import { keeper } from './runs.js';
 let physics = null, key = '';
 parentPort.on('message', ({ M, physics: settings, options, save = null }) => {
     if (JSON.stringify(settings) !== key) physics = createPhysics(settings), key = JSON.stringify(settings);
-    const began = performance.now(), files = save && keeper(save.dir, save.name, M);
-    let result;
+    const began = performance.now();
+    let result, files = null;
     try {
+        files = save && keeper(save.dir, save.name, M);
         result = evolve(M, physics, files ? { ...options, start: files.start, onKeep: files.onKeep, onProfile: files.onProfile } : options);
     } catch (error) {
         result = { M, error: error.message };

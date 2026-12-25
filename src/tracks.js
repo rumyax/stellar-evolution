@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { runAll } from './pool.js';
 import { newRun, oldRun } from './runs.js';
-import { ageText, hurleyMS, writeReport } from './tracks-report.js';
+import { ageText, hurleyMS, threw, writeReport } from './tracks-report.js';
 
 // Tracks for a set of masses, each from its zero-age main sequence as far as `until` (see evolution.evolve: the end of hydrogen
 // burning, the helium flash or the end of helium burning, the tip of the asymptotic giant branch, a white dwarf), evolved side by
@@ -31,9 +31,9 @@ const ended = M => {
 const left = masses.filter(M => !ended(M)), started = performance.now();
 console.log(`${left.length}${flags.resume ? ` of ${masses.length}` : ''} tracks, X = ${X}, Z = ${Z}, ${cells} cells, ${threads} threads → ${dir}`);
 const physics = { X, Z, eos, opacity, convection, alpha, overshoot, nitrogen }, options = { cells, maxAge, maxSteps, maxHours, until, reimers, blocker, profiles };
-await runAll(left.map(M => ({ M, physics, options, save: { dir, name: `-${M}` } })), threads, ({ M, reason, error, steps, seconds, last }, done, total) => {
+await runAll(left.map(M => ({ M, physics, options, save: { dir, name: `-${M}` } })), threads, ({ M, reason, error, steps, thrown, seconds, last }, done, total) => {
     const end = error ? `failed, ${error}`
-        : `${reason} at ${ageText(last.age)}, ${steps} steps, L ${last.L.toPrecision(3)}, M ${last.M.toFixed(3)} Msun, helium core ${(last.heliumCore * last.M).toFixed(3)} Msun`;
+        : `${reason} at ${ageText(last.age)}, ${steps} steps, L ${last.L.toPrecision(3)}, M ${last.M.toFixed(3)} Msun, helium core ${(last.heliumCore * last.M).toFixed(3)} Msun${threw({ thrown, history: [last] }) ? `, its last ${thrown.envelope.toPrecision(2)} Msun of envelope thrown off` : ''}`;
     console.log(`${String(done).padStart(3)}/${total} ${String(M).padStart(5)} Msun: ${end}, ${seconds.toFixed(1)} s`);
 });
 

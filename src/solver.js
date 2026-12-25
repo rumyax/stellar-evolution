@@ -55,8 +55,10 @@ const blockSolve = (A, B, C, F, delta, nb, nv) => {
 // correction larger than maxStep (in its scale) of an unknown for which damped(i) holds is shortened as a whole, and so is one
 // longer than the share of it that limit(δ), if given, allows; it is halved again while the residuals come out non-finite. After
 // eight rounds a correction that comes back to the unknown it was at two rounds before, as large as it was then, is halved too: such
-// a cycle between two points, as over the bend of ∇ at the edge of a convective zone, would never end by itself.
-export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, limit = () => 1, chain = () => {}, maxStep = 0.5, tolerance = 1e-10, maxIterations = 100, ...options }) => {
+// a cycle between two points, as over the bend of ∇ at the edge of a convective zone, would never end by itself. A correction below
+// noise(i), 0 by default, that no longer falls, by half a round, is what rounding leaves, and does as well. Five corrections above 1
+// in a row after `patience` rounds (without end by default) tell that there is nothing to be found, and end the search.
+export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, limit = () => 1, chain = () => {}, maxStep = 0.5, tolerance = 1e-10, noise = () => 0, patience = Infinity, maxIterations = 100, ...options }) => {
     const n = nb * nv, F = new Float64Array(n), Fp = new Float64Array(n), yp = new Float64Array(n), h = new Float64Array(n);
     const A = new Float64Array(nb * nv * nv), B = new Float64Array(nb * nv * nv), C = new Float64Array(nb * nv * nv);
     const delta = new Float64Array(n), y0 = new Float64Array(n), finite = F => F.every(Number.isFinite), rounds = [];
@@ -105,9 +107,9 @@ export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, 
             factor /= 2;
         }
         options.onIteration?.(iteration, worst, worstAt % nv, Math.floor(worstAt / nv), factor);
-        if (worst < tolerance) return { iterations: iteration, correction: worst };
-        if (iteration === maxIterations) {
-            const error = new Error(`no convergence in ${maxIterations} iterations: correction ${worst.toExponential(2)} at unknown ${worstAt % nv} of block ${Math.floor(worstAt / nv)}`);
+        if (worst < tolerance || worst < noise(worstAt) && iteration > 1 && worst > rounds.at(-2).worst / 2) return { iterations: iteration, correction: worst };
+        if (iteration === maxIterations || iteration >= patience + 5 && rounds.slice(-5).every(r => r.worst > 1)) {
+            const error = new Error(`no convergence in ${iteration} iterations: correction ${worst.toExponential(2)} at unknown ${worstAt % nv} of block ${Math.floor(worstAt / nv)}`);
             error.block = Math.floor(worstAt / nv);
             throw error;
         }

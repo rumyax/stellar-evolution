@@ -1,6 +1,6 @@
 import { readSun, readTracks } from './runs.js';
 import { timeText } from './report.js';
-import { ageText, dwarf, leaving, lifetime, remnant } from './tracks-report.js';
+import { ageText, dwarf, leaving, lifetime, remnant, threw } from './tracks-report.js';
 
 // Runs side by side, `npm run compare -- runs/<a> runs/<b> ...`, of tracks (every mass that more than one of them has) or of the Sun:
 // how and when each star ended, its time on the main sequence, the mass it left (its core, if it stopped on the way), how it left the
@@ -16,7 +16,7 @@ const brief = t => {
     if (t.error) return [t.error.slice(0, 40)];
     const end = t.history.at(-1), out = leaving(t), white = dwarf(t), at = L => { const h = white?.find(h => h.L <= L); return h ? ageText(h.cooling) : '–'; };
     const late = t.history.findLast(h => h.phase === 'asymptotic giant');
-    return [t.reason, ageText(end.age), lifetime(t) ? ageText(lifetime(t)) : '–', digits(end.L), Math.round(end.Teff).toLocaleString('en-US'), digits(remnant(t) ?? (late ? late.M - late.envelope : null), 4),
+    return [threw(t) ? `${t.reason}, ${digits(threw(t))} Msun thrown off` : t.reason, ageText(end.age), lifetime(t) ? ageText(lifetime(t)) : '–', digits(end.L), Math.round(end.Teff).toLocaleString('en-US'), digits(remnant(t) ?? (late ? late.M - late.envelope : null), 4),
         out ? ageText(out.tr) : '–', out ? ageText(out.cross) : '–', out ? kelvin(out.hottest.Teff) : '–', out?.reborn ? `back to ${kelvin(out.reborn.Teff)}${out.early ? ', early' : ''}` : '–',
         at(1e-2), at(1e-3), t.steps ?? t.history.length - 1, t.failures ?? '–', t.seconds ? timeText(t.seconds) : '–'].map(String);
 };
