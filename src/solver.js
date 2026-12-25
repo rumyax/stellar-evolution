@@ -53,11 +53,13 @@ const blockSolve = (A, B, C, F, delta, nb, nv) => {
 // base) fills F, base false for the perturbed points of the Jacobian (so it may keep what it computes for the others); step(i, y)
 // is the finite-difference step of unknown i; chain(A, B, C, F, y), if given, works the derivatives over before they are used; a
 // correction larger than maxStep (in its scale) of an unknown for which damped(i) holds is shortened as a whole, and so is one
-// longer than the share of it that limit(δ), if given, allows; it is halved again while the residuals come out non-finite.
+// longer than the share of it that limit(δ), if given, allows; it is halved again while the residuals come out non-finite. After
+// eight rounds a correction that comes back to the unknown it was at two rounds before, as large as it was then, is halved too: such
+// a cycle between two points, as over the bend of ∇ at the edge of a convective zone, would never end by itself.
 export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, limit = () => 1, chain = () => {}, maxStep = 0.5, tolerance = 1e-10, maxIterations = 100, ...options }) => {
     const n = nb * nv, F = new Float64Array(n), Fp = new Float64Array(n), yp = new Float64Array(n), h = new Float64Array(n);
     const A = new Float64Array(nb * nv * nv), B = new Float64Array(nb * nv * nv), C = new Float64Array(nb * nv * nv);
-    const delta = new Float64Array(n), y0 = new Float64Array(n), finite = F => F.every(Number.isFinite);
+    const delta = new Float64Array(n), y0 = new Float64Array(n), finite = F => F.every(Number.isFinite), rounds = [];
     residual(y, F, true);
     if (!finite(F)) {
         const bad = F.findIndex(x => !Number.isFinite(x)), error = new Error(`the residuals of the starting point are not finite: equation ${bad % nv} of block ${Math.floor(bad / nv)}`);
@@ -91,7 +93,9 @@ export const newton = ({ y, nb, nv, residual, step, scale, damped = () => true, 
             if (damped(i) && !(d <= largest)) largest = d;
         }
         if (!Number.isFinite(worst)) throw new Error('the Newton correction is not finite');
-        let factor = Math.min(1, maxStep / largest, limit(delta));
+        rounds.push({ worst, worstAt });
+        const before = rounds.at(-3), cycle = iteration > 8 && before.worstAt === worstAt && Math.abs(worst / before.worst - 1) < 0.3;
+        let factor = Math.min(1, maxStep / largest, limit(delta)) * (cycle ? 0.5 : 1);
         y0.set(y);
         for (let tries = 0; ; tries++) {
             for (let i = 0; i < n; i++) y[i] = y0[i] + factor * delta[i];

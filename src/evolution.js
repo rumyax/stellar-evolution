@@ -5,9 +5,10 @@ import { describe, solve, zams } from './star.js';
 
 // Evolution: a sequence of static models, each a time step dt after the one before. A step
 //   1. burns, in every cell at the rates of the model at its start: hydrogen to helium, dX/dt = −ε_pp/Q_pp − ε_CNO/Q_CNO with
-//      ε_pp ∝ X² and ε_CNO ∝ X, integrated exactly; then helium to carbon (3α, dY/dt ∝ −Y³) and carbon to oxygen (dO/dt ∝ CY),
-//      implicitly (backward Euler), as those run away; after the structure is solved (3.), burns again from the start at the
-//      mean of the rates of both ends, and solves once more (Heun's method, second order in dt);
+//      ε_pp ∝ X² and ε_CNO ∝ X, integrated exactly, while the oxygen of the metals joins the nuclei of the CNO cycle (CN); then
+//      helium to carbon (3α, dY/dt ∝ −Y³) and carbon to oxygen (dO/dt ∝ CY), implicitly (backward Euler), as those run away;
+//      after the structure is solved (3.), burns again from the start at the mean of the rates of both ends, and solves once
+//      more (Heun's method, second order in dt);
 //   2. mixes each convective zone of the model at its start to a uniform composition, as convection does in a small part of a step;
 //   3. solves the structure with the new composition, the shells releasing the heat they lose by the first law (ε_grav, see
 //      star.solve).
@@ -32,12 +33,21 @@ export const zamsStar = (Mstar, physics, cells) => {
     return model;
 };
 
-// X after dt at the fixed rates a = dX/dt / X² (pp) and b = dX/dt / X (CNO): dX/dt = −aX² − bX; traces below 10⁻³⁰ are gone
+// X after dt at the fixed rates a = dX/dt / X² (pp) and b = dX/dt / X (CNO), dX/dt = −aX² − bX, and what it was over dt, ∫X dt;
+// traces below 10⁻³⁰ are gone
 const burnt = (X, a, b, dt) => {
-    if (!(X > 1e-30 && Number.isFinite(a) && Number.isFinite(b))) return 0;
-    if (b * dt < 1e-9) return X / (1 + a * X * dt);
-    const fall = -Math.expm1(-b * dt);
-    return b * X * (1 - fall) / (b + a * X * fall);
+    if (!(X > 1e-30 && Number.isFinite(a) && Number.isFinite(b))) return [0, 0];
+    const fall = -Math.expm1(-b * dt), time = b * dt < 1e-9 ? dt : fall / b, met = a * X * time;
+    return [X * (1 - fall) / (1 + met), X * time * (met < 1e-9 ? 1 : Math.log1p(met) / met)];
+};
+
+// hydrogen and the nuclei of the CNO cycle after dt at the fixed rates a, b (as above, b for the nuclei there were) and
+// j = (d ln left/dt) / X, at which the oxygen left out of the cycle, `all` less CN, joins it; b grows with them on the way
+const hydrogenBurnt = (X, CN, all, [a, b, j], dt) => {
+    const [once, first] = burnt(X, a, b, dt), left = all - CN, y = j * first;
+    if (!(y > 0 && left > 0 && CN > 0)) return [once, CN];
+    const mean = CN + left * (y < 1e-4 ? y / 2 : 1 + Math.expm1(-y) / y), [now, met] = burnt(X, a, b * mean / CN, dt);
+    return [now, CN - left * Math.expm1(-j * met)];
 };
 
 // helium and carbon after dt at the fixed rates A = −dY/dt / Y³ (3α) and B = dO/dt / CY (¹²C + α, which takes 4 parts of helium
@@ -54,25 +64,27 @@ const heliumBurnt = (Y, C, A, B, dt) => {
     return [y, c];
 };
 
-// the rate coefficients of a cell: a = (dX/dt)/X² (pp), b = (dX/dt)/X (CNO), A = −(dY/dt)/Y³ (3α), B = (dO/dt)/CY (¹²C + α)
+// the rate coefficients of a cell: a = (dX/dt)/X² (pp), b = (dX/dt)/X (CNO), j, the share of the oxygen of the metals that joins the
+// CNO cycle in a second, over X, A = −(dY/dt)/Y³ (3α), B = (dO/dt)/CY (¹²C + α)
 const rateCoefficients = c => [
-    c.X > 1e-30 ? c.pp / (c.ppRelease * c.X * c.X) : 0, c.X > 1e-30 ? c.cno / (releaseCNO * c.X) : 0,
+    c.X > 1e-30 ? c.pp / (c.ppRelease * c.X * c.X) : 0, c.X > 1e-30 ? c.cno / (releaseCNO * c.X) : 0, c.X > 1e-30 ? c.joining / c.X : 0,
     c.Y > 1e-30 ? c.alpha / (releaseAlpha * c.Y ** 3) : 0, c.C > 1e-30 && c.Y > 1e-30 ? c.carbon / (releaseCarbon * c.C * c.Y) : 0
 ];
 
-// the composition of the cells after dt at the given rate coefficients: hydrogen first, then helium
-const burn = (cells, rates, dt) => {
-    const X = new Float64Array(cells.length), C = Float64Array.from(cells, c => c.C), O = Float64Array.from(cells, c => c.O);
+// the composition of the cells after dt at the given rate coefficients: hydrogen first, then helium; `all` the nuclei of the CNO cycle
+// once the oxygen of the metals is in
+const burn = (cells, rates, dt, all) => {
+    const X = new Float64Array(cells.length), C = Float64Array.from(cells, c => c.C), O = Float64Array.from(cells, c => c.O), CN = new Float64Array(cells.length);
     cells.forEach((c, k) => {
-        const [a, b, A, B] = rates[k];
-        X[k] = burnt(c.X, a, b, dt);
+        const [,,, A, B] = rates[k];
+        [X[k], CN[k]] = hydrogenBurnt(c.X, c.CN, all, rates[k], dt);
         const Y = c.Y + c.X - X[k];
         if (A + B > 0 && Y > 1e-30) {
             const [y, cc] = heliumBurnt(Y, c.C, A, B, dt);
             C[k] = cc, O[k] = Math.max(0, c.O + (Y - y) + (c.C - cc));
         }
     });
-    return [X, C, O];
+    return [X, C, O, CN];
 };
 
 // cells mixed by convection: the faces where ∇rad > ∇ad join the cells on both sides of them; each array of `species` averaged.
@@ -80,12 +92,15 @@ const burn = (cells, rates, dt) => {
 // its moving gas does not stop dead where it stops being buoyant; a zone that reaches within a thousandth of the mass of the
 // surface takes in the thin radiative skin above it, as the surface shows the composition of a convective envelope, if the skin
 // holds less mass than the zone (not so a thin zone under the hydrogen layer of a white dwarf, which is lighter). A zone whose
-// base is hotter than 10⁸ K does not mix across the edge of the hydrogen-free core (X < 10⁻⁴): hydrogen carried into it would burn
-// within seconds on its way down, at the top of the zone, not at its base as instantaneous mixing would have it. This keeps the
-// hydrogen of a white dwarf out of the convective zone of a late helium flash (in real stars it burns there in a flash of its
-// own: the born-again stars), which is beyond this model. Cooler zones mix across: the second dredge-up of 4–7 Msun.
+// base is hotter than 10⁸ K does not mix across the edge of the hydrogen-free core (X < 10⁻¹⁰, as at such a base even 10⁻⁸ of
+// hydrogen makes a million L☉ for a moment): hydrogen carried into it would burn within seconds on its way down, at the top of
+// the zone, not at its base as instantaneous mixing would have it. This keeps the hydrogen of a white dwarf out of the
+// convective zone of a late helium flash (in real stars it burns there in a flash of its own: the born-again stars), which is
+// beyond this model. While such a zone burns, those above it are held back as well: they split off its top and join it again
+// from step to step, and would hand the hydrogen down. All others mix across: the second dredge-up of 4–7 Msun.
 const mix = (species, dm, face, T, overshoot = 0) => {
     const out = species.map(V => Float64Array.from(V)), N = dm.length;
+    let held = false;
     for (let k = 0; k < face.length; k++) if (face[k].gradRad > face[k].gradAd) {
         let j = k;
         while (j + 1 < face.length && face[j + 1].gradRad > face[j + 1].gradAd) j++;
@@ -96,8 +111,8 @@ const mix = (species, dm, face, T, overshoot = 0) => {
         let to = Math.min(j + 1, N - 1), zone = 0, skin = 0; // face k + 1 lies between cells k and k + 1
         for (let i = k; i < N; i++) i <= to ? zone += dm[i] : skin += dm[i];
         if (face[j].q > 1 - 1e-3 && skin < zone) to = N - 1;
-        const held = T[k] > 1e8;
-        for (let from = k, i = k; i <= to; i++) if (i === to || held && (species[0][i + 1] < 1e-4) !== (species[0][from] < 1e-4)) {
+        held ||= T[k] > 1e8;
+        for (let from = k, i = k; i <= to; i++) if (i === to || held && (species[0][i + 1] < 1e-10) !== (species[0][from] < 1e-10)) {
             let mass = 0;
             for (let c = from; c <= i; c++) mass += dm[c];
             species.forEach((V, s) => {
@@ -114,7 +129,7 @@ const mix = (species, dm, face, T, overshoot = 0) => {
 
 const copy = model => ({
     ...model, dm: model.dm.slice(), lnRho: model.lnRho.slice(), lnT: model.lnT.slice(), lnR: model.lnR.slice(), L: model.L.slice(),
-    X: model.X.slice(), C: model.C.slice(), O: model.O.slice()
+    X: model.X.slice(), C: model.C.slice(), O: model.O.slice(), CN: model.CN.slice()
 });
 
 // The wind of a star past the main sequence, Msun/yr, M, L, R in solar units. Cool: by Reimers (1975), Ṁ = 4·10⁻¹³ η L R / M with
@@ -147,7 +162,7 @@ const envelopeCell = ({ X }) => {
 const envelopeBase = model => faceMasses(model.dm, model.M).inside[envelopeCell(model)];
 
 // Where the mesh floats from the asymptotic giant branch on: the first cell above which matter may flow from cell to cell,
-// because it is the matter of the middle of the envelope (which begins with cell `base`), to 10⁻³ in X, C and O, or to 0.05 where
+// because it is the matter of the middle of the envelope (which begins with cell `base`), to 10⁻³ in X, C, O and CN, or to 0.05 where
 // it is colder than 10⁷ K: nothing burns there, and no harm comes of what the flow blurs. None, the number of cells, where fewer
 // than 30 would float. `above` has the masses above the faces
 const floatingFrom = (cells, matter, above, base) => {
@@ -206,7 +221,7 @@ const record = (age, dt, iterations, { summary: s, cell }, state) => {
 };
 
 // a model from plain arrays, as a state keeps them and JSON writes them: the center's ln r, −∞, comes back from a null
-const arrays = ['dm', 'lnRho', 'lnT', 'lnR', 'L', 'X', 'C', 'O'];
+const species = ['X', 'C', 'O', 'CN'], arrays = ['dm', 'lnRho', 'lnT', 'lnR', 'L', ...species];
 const restored = model => ({ M: model.M, ...Object.fromEntries(arrays.map(key => [key, Float64Array.from(model[key], (v, i) => key === 'lnR' && i === 0 ? -Infinity : v)])) });
 
 // The life of a star of mass M (Msun) from its zero-age main sequence: its history, a line a model, and the full models
@@ -237,9 +252,9 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
     const history = start?.history ?? [record(age, 0, 0, d, state(d, model))], began = performance.now();
     const profile = last => { saved.push({ age: age / year, ...last, ...d }), onProfile?.(saved.at(-1)); };
     if (stops[0] === 0) profile(), stops.shift();
-    let reason = 'maxSteps', steps = history.length - 1, stumbled = false;
+    let reason = 'maxSteps', steps = history.length - 1, halved = 0, { rest = 0, pace = 1 } = start ?? {}; // rest: the steps for which the floating cells stay as they are; pace: see solve
     const snapshot = () => ({
-        steps, failures, age: age / year, dt: dt / year, clock: [age, dt], L0, ignited, // clock: age and dt in seconds
+        steps, failures, age: age / year, dt: dt / year, clock: [age, dt], L0, ignited, rest, pace, // clock: age and dt in seconds
         trend: trend && Object.fromEntries(Object.entries(trend).map(([key, v]) => [key, typeof v === 'number' ? v : Array.from(v)])),
         model: Object.fromEntries(['M', ...arrays].map(key => [key, key === 'M' ? model.M : Array.from(model[key])]))
     });
@@ -257,7 +272,7 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
         const target = Math.min(maxAge * year, stops[0] ?? Infinity);
         const step = Math.min(dt, target - age), begin = copy(model), faces = faceMasses(begin.dm, begin.M), N = begin.dm.length;
         // burn at the rates of the model at the start
-        const rates = d.cell.map(rateCoefficients), ashes = burn(d.cell, rates, step), envelopeFrom = envelopeBase(model);
+        const rates = d.cell.map(rateCoefficients), ashes = burn(d.cell, rates, step, physics.cycle.all), envelopeFrom = envelopeBase(model);
         // past the burning of helium, with a degenerate center, the mesh floats above the burning shells
         const late = floating && heat === 'energy' && s.Xc < 1e-4 && s.Yc < 1e-4 && s.etac > 3, from = late ? floatingFrom(d.cell, ashes, faces.above, envelopeCell(model)) : N, floats = from < N;
         // the wind takes its mass off the envelope, at most half of it a step; off the outer half of floating cells, so that the
@@ -265,12 +280,12 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
         const base = floats ? faces.inside[faces.above.findIndex(x => x < faces.above[from] / 2) - 1] : envelopeFrom, blown = Math.min(wind(s, reimers, blocker, physics.settings.Z) * Msun * step / year, 0.5 * (model.M - base));
         if (blown > 0) model = shed(model, blown, base);
         // then mix the convective zones
-        const masses = model.dm, temperatures = d.cell.map(c => c.T), mixed = species => mix(species, masses, d.face, temperatures, physics.settings.overshoot);
+        const masses = model.dm, temperatures = d.cell.map(c => c.T), mixed = matter => mix(matter, masses, d.face, temperatures, physics.settings.overshoot);
         let matter = mixed(ashes);
-        [model.X, model.C, model.O] = matter;
+        [model.X, model.C, model.O, model.CN] = matter;
         const went = trend;
         let shares = null;
-        if (floats) ({ model, trend, shares } = regrid(model, cells, from, trend));
+        if (floats) ({ model, trend, shares } = regrid(model, cells, from, trend, rest > 0));
         const origin = copy(model);
         if (trend && trend.cells === model.dm.length) goOn(model, trend, step / trend.dt, from);
         // the shells as they were, at their new composition, for the heat they give off
@@ -287,12 +302,12 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
         // the composition of the floating cells: that of the matter now in them
         const fill = () => {
             const ends = bothEnds(model.dm, from), gather = gatherer(begin.dm, from, previous.lost, false);
-            ['X', 'C', 'O'].forEach((key, i) => {
+            species.forEach((key, i) => {
                 const V = matter[i], surface = V[N - 1];
                 for (let k = from; k < model.dm.length; k++) model[key][k] = surface + gather(k, ends, model.dm[k], j => V[j] - surface) / model.dm[k];
             });
         };
-        const options = { previous, float: floats ? { from, shares } : null, dt: step, maxIterations: 30, tolerance: 1e-8, ...newton, onIteration };
+        const options = { previous, float: floats ? { from, shares } : null, dt: step, pace, maxIterations: 60, tolerance: 1e-8, ...newton, onIteration };
         let result;
         try {
             result = solve(model, options);
@@ -301,11 +316,11 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
             if (heun) {
                 const end = describe(model), averaged = d.cell.map((b, k) => {
                     if (k >= from) return rates[k]; // what little burns in a floating cell: other matter is in it by the end
-                    const c = end.cell[k], at = physics.burning(c.rho, c.T, b.X, b.C, b.O, c);
+                    const c = end.cell[k], at = physics.burning(c.rho, c.T, b.X, b.C, b.O, b.CN, c);
                     return rateCoefficients({ ...b, ...at }).map((v, i) => (v + rates[k][i]) / 2);
                 });
-                matter = mixed(burn(d.cell, averaged, step));
-                ['X', 'C', 'O'].forEach((key, i) => { model[key] = floats ? model[key].map((x, k) => k < from ? matter[i][k] : x) : matter[i]; });
+                matter = mixed(burn(d.cell, averaged, step, physics.cycle.all));
+                species.forEach((key, i) => { model[key] = floats ? model[key].map((x, k) => k < from ? matter[i][k] : x) : matter[i]; });
                 if (floats) fill();
                 refresh();
                 const again = solve(model, options);
@@ -314,12 +329,19 @@ export const evolve = (Mstar, physics, { cells = 600, maxAge = 2e10, until = 'hy
             if (floats) fill();
         } catch (error) {
             onFail?.(error, step / year, d, model);
-            // where the mesh floats, the first try after a failure still goes on from the trend, the next ones do not
-            model = begin, dt = step / 2, failures++, trend = floats && !stumbled ? went : null, stumbled = true;
+            // where the mesh floats, it may be the splitting and merging of its cells that Newton cannot make up, as at the
+            // opacity peak of iron, and no shorter step would mend that: so the same step once more with the cells as they were,
+            // which then stay so for ten steps. Else half the step, and half the pace, as layers that take the whole of their fall
+            // to give off their heat do not feel a step shorter than that; the pace grows back by a quarter a step. The first
+            // of these tries still goes on from the trend, the next ones do not
+            const again = floats && !rest;
+            model = begin, failures++;
+            if (again) rest = 10; else dt = step / 2, pace = Math.max(1 / 32, pace / 2), halved++;
+            trend = floats && halved < 2 ? went : null;
             if (dt < 1e-6 * year) { reason = 'failed'; break; }
             continue;
         }
-        age += step, steps++, stumbled = false;
+        age += step, steps++, halved = 0, rest = Math.max(0, rest - 1), pace = Math.min(1, 1.25 * pace);
         trend = trendOf(model, origin, step, floats);
         const next = describe(model), a = s, b = next.summary, ln = (p, q) => Math.abs(Math.log(q / p));
         // the next dt: each change against its allowance, at most 1.25 times the step just taken

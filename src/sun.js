@@ -14,16 +14,16 @@ import { writeReport } from './sun-report.js';
 
 const { values: { resume }, positionals } = parseArgs({ allowPositionals: true, options: { resume: { type: 'string' } } });
 const config = JSON.parse(readFileSync(resume ? join(resume, 'config.json') : positionals[0] ?? 'config.json', 'utf8'));
-const { eos = 'saha', opacity = 'tables', overshoot = 0, runsPath = './runs/' } = config;
+const { eos = 'saha', opacity = 'tables', overshoot = 0, nitrogen, runsPath = './runs/' } = config;
 const { reimers = 0, blocker = 0 } = config.wind ?? {};
-const { age = 4.57e9, ZX = 0.0245, cells = 600, Y0: Ystart = 0.27, alpha: alphaStart = 2, tolerance = 1e-4, maxIterations = 8,
+const { age = 4.57e9, ZX = 0.0245, cells = 600, Y0: Ystart = 0.265, alpha: alphaStart = 1.66, tolerance = 1e-4, maxIterations = 8,
     profiles = [0, 2e9, 4.57e9, 6e9, 8e9], until = 'dwarf' } = config.sun ?? {};
 
 const dir = resume ? oldRun(resume) : newRun(runsPath, 'sun', config), calibrated = join(dir, 'sun.json');
 
 const settings = (Y0, alpha) => {
     const X = (1 - Y0) / (1 + ZX);
-    return { X, Z: ZX * X, eos, opacity, convection: 'mlt', alpha, overshoot };
+    return { X, Z: ZX * X, eos, opacity, convection: 'mlt', alpha, overshoot, nitrogen };
 };
 // ln L and ln R of the star at the age of the Sun, for each (Y₀, α)
 const misfits = async points => (await runAll(points.map(([Y0, alpha]) => ({ M: 1, physics: settings(Y0, alpha), options: { cells, maxAge: age / 1, profiles: [age] } })), 3))

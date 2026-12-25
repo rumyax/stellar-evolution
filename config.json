@@ -4,7 +4,7 @@
     "eos": "saha",
     "opacity": "tables",
     "convection": "mlt",
-    "alpha": 2.0,
+    "alpha": 1.66,
     "overshoot": 0.2,
     "wind": {
         "reimers": 0.3,
@@ -29,8 +29,8 @@
         "age": 4.57e9,
         "ZX": 0.0245,
         "cells": 600,
-        "Y0": 0.27,
-        "alpha": 2.0,
+        "Y0": 0.265,
+        "alpha": 1.66,
         "profiles": [0, 2e9, 4.57e9, 6e9, 8e9]
     }
 }

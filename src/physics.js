@@ -53,17 +53,46 @@ export const conductiveOpacity = (rho, T, X, C, O, Z, ne) => {
     return 16 * a * c * T * T * mStar * mStar * Zeff * e2 * e2 * coulomb / (3 * Math.PI ** 3 * k * k * hbar ** 3 * rho * ne);
 };
 
-// Energy release of nuclear burning, erg g⁻¹ s⁻¹: hydrogen by the pp chain and the CNO cycle (Kippenhahn, Weigert & Weiss 2012,
-// §18.5; most metals are C, N and O, which the cycle needs, about 0.7 of them), helium by the triple alpha (ibid.) and by
-// ¹²C(α,γ)¹⁶O (Caughlan & Fowler 1988, times 1.7), each with its screening; and the plasma neutrinos taken away. The state of
-// the gas gives the electron density and degeneracy for the screening.
+// N_A⟨σv⟩, cm³ mol⁻¹ s⁻¹, at T₉ = T / 10⁹ K of two nuclei, with the product of their charges Z₁Z₂ and their reduced mass A (u),
+// that react without a resonance: their S-factor S(0) + S′E + S″E²/2 (MeV b, E in MeV), what is left of the measured cross
+// section once the tunnelling through the Coulomb barrier is taken out, averaged over the energies about E₀ at which they tunnel
+// (Fowler, Caughlan & Zimmerman 1967)
+const tunnelling = (Z1Z2, A, S0, S1, S2) => {
+    const barrier = Math.cbrt(Z1Z2 * Z1Z2 * A), factor = 7.8327e9 * Math.cbrt(Z1Z2 / A);
+    return T9 => {
+        const t13 = Math.cbrt(T9), tau = 4.2487 * barrier / t13, E0 = 0.12204 * barrier * t13 * t13, kT9 = 0.0861733 * T9;
+        return factor / (t13 * t13) * Math.exp(-tau) * (S0 * (1 + 5 / (12 * tau)) + S1 * (E0 + 35 / 36 * kT9) + S2 / 2 * E0 * (E0 + 89 / 36 * kT9));
+    };
+};
+// The two reactions the CNO cycle hangs on: ¹⁴N(p,γ)¹⁵O of a given S(0) (keV b), its S-factor of the shape that Solar fusion II
+// recommends (Adelberger et al. 2011), without its resonance at 0.26 MeV, a hundredth of the rate at 10⁸ K and as much as the
+// rest at 1.4·10⁸ K, where hydrogen has long burnt out; and ¹⁶O(p,γ)¹⁷F by Solar fusion III (Acharya et al. 2025)
+const mH = 1.007825, mN = 14.003074, mO = 15.994915;
+const onNitrogen = S0 => tunnelling(7, mH * mN / (mH + mN), 1e-3 * S0, -3.3e-3 * S0 / 1.66, 4.4e-2 * S0 / 1.66), onOxygen = tunnelling(8, mH * mO / (mH + mO), 1.09e-2, -4.9e-2, 0.311);
+
+// The nuclei of the CNO cycle in the metals of Grevesse & Noels (1993), the mixture of the opacity tables, of which 0.1733 is
+// carbon, 0.0532 nitrogen and 0.4823 oxygen; as a mass of ¹⁴N, since nearly all of them wait as that for the slowest reaction
+// of the cycle, ¹⁴N(p,γ)¹⁵O. At first (`start`) they are the carbon and nitrogen: a star burns its carbon into nitrogen before
+// it comes to rest on the main sequence. Oxygen joins them by ¹⁶O(p,γ)¹⁷F, in the center of the Sun within tens of billions of
+// years, at 20 MK within a hundred million, in the shell of a giant at once, until they are `all` in
+const cycling = Z => {
+    const start = Z * (0.173285 * mN / 12 + 0.053152);
+    return { start, all: start + Z * 0.482273 * mN / mO };
+};
+
+// Energy release of nuclear burning, erg g⁻¹ s⁻¹: hydrogen by the pp chain (Kippenhahn, Weigert & Weiss 2012, §18.5) and by the
+// CNO cycle, at the pace of its nitrogen, of which CN is the mass fraction (see cycling); helium by the triple alpha (Kippenhahn
+// et al.) and by ¹²C(α,γ)¹⁶O (Caughlan & Fowler 1988, times 1.7), each with its screening; and the plasma neutrinos taken away.
+// With them the share of the oxygen of the metals that joins the cycle in a second (`joining`); the 3.6 MeV a nucleus gives as it
+// does, 5·10⁻⁴ of what hydrogen gives, are left out. The state of the gas gives the electron density and degeneracy for the
+// screening.
 // The pp chain goes by its branches, with ³He at its equilibrium abundance (Clayton 1968, §5.2): every p + p makes a ³He (through
 // d + p), which ends with another ³He (pp I, ³He + ³He → ⁴He + 2p: two p + p per ⁴He) or with a ⁴He (³He + ⁴He → ⁷Be: one p + p per
 // ⁴He); ⁷Be then captures an electron (pp II) or a proton (pp III, whose ⁸B neutrino takes 7 MeV away). With r the rate of p + p,
 // ³He goes as fast as it is made, r = 2r₃₃ + r₃₄ = λ₃₃n₃² + λ₃₄n₄n₃, so the share of it that goes into ⁷Be is
 // s = λ₃₄n₄n₃ / r = 2b / (b + √(b² + 4λ₃₃r)), b = λ₃₄n₄. Against pp I alone the chain makes ψ = 1 − s + 2s Q₂₃/Q₁ times the energy
 // a p + p, and burns 1 + s times the hydrogen. The rates are of Caughlan & Fowler (1988), the p + p one of the formula above.
-export const burning = (rho, T, X, C, O, Z, state, neutrinos = true) => {
+const burning = (rho, T, X, C, O, CN, Z, state, neutrinos, nitrogen) => {
     const T9 = T * 1e-9, t13 = Math.cbrt(T9), t23 = t13 * t13, T8 = 10 * T9, mix = ions(X, C, O, Z), Y = mix.Y, ne = state.ne;
     const charges = (state.theta ?? 1) * ne + rho * mix.square / amu, kT = k * T;
     const ctx = { weak: e2 / (Math.sqrt(kT / (4 * Math.PI * e2 * charges)) * kT), strong: 0.9 * e2 / (Math.cbrt(3 / (4 * Math.PI * ne)) * kT) };
@@ -79,8 +108,8 @@ export const burning = (rho, T, X, C, O, Z, state, neutrinos = true) => {
         const Q23 = capture + proton > 0 ? (capture * Q2 + proton * Q3) / (capture + proton) : Q2, psi = 1 - share + 2 * share * Q23 / Q1;
         pp *= psi, ppRelease = releasePP * psi / (1 + share);
     }
-    const cno = 8.24e25 * screen(1, 7, ctx) * (1 - 2 * T9 + 3.41 * T9 ** 2 - 2.43 * T9 ** 3)
-        * 0.7 * Z * X * rho / t23 * Math.exp(-15.231 / t13 - (T9 / 0.8) ** 2);
+    const protons = X > 0 && T9 > 2e-3 ? rho * X / mH : 0; // mol cm⁻³
+    const cno = protons && protons * CN / (mN * amu) * nitrogen(T9) * screen(1, 7, ctx) * QCNO, joining = protons && protons * onOxygen(T9) * screen(1, 8, ctx);
     const alpha = Y > 0 && T8 > 0.3 ? 5.09e11 * screen(2, 2, ctx) * screen(2, 4, ctx) * rho * rho * Y ** 3 / T8 ** 3 * Math.exp(-44.027 / T8) : 0;
     let carbon = 0;
     if (Y > 0 && C > 0 && T9 > 0.03) {
@@ -89,7 +118,7 @@ export const burning = (rho, T, X, C, O, Z, state, neutrinos = true) => {
             + 1.25e3 / T9 ** 1.5 * Math.exp(-27.499 / T9) + 1.43e-2 * T9 ** 5 * Math.exp(-15.541 / T9)); // N_A⟨σv⟩, cm³ mol⁻¹ s⁻¹
         carbon = screen(2, 6, ctx) * rho * C * Y * rate / (48 * amu) * 7.162 * MeV; // reactions per gram and second, times Q
     }
-    return { pp, ppRelease, cno, alpha, carbon, neutrino: neutrinos && ne > 0 ? plasmaNeutrinos(rho, T, ne) : 0 };
+    return { pp, ppRelease, cno, joining, alpha, carbon, neutrino: neutrinos && ne > 0 ? plasmaNeutrinos(rho, T, ne) : 0 };
 };
 
 // The temperature gradient of convection by the mixing length theory (Böhm-Vitense 1958, as in Kippenhahn et al. 2012, §7):
@@ -124,20 +153,24 @@ const eddington = (grad, gradAd, beta) => {
 // Energy released per gram of fuel, the neutrinos taken away: hydrogen burned to helium, of the 26.73 MeV per ⁴He 26.20 in pp I,
 // 25.67 in pp II, 19.20 in pp III (burning gives the share of each, ppRelease) and 25.02 in the CNO cycle; helium burned to
 // carbon, 7.275 MeV per ¹²C; per gram of oxygen made from carbon and helium, 7.162 MeV per ¹⁶O
-const Q1 = 26.20 * MeV, Q2 = 25.67 * MeV, Q3 = 19.20 * MeV;
-export const releasePP = Q1 / (4 * 1.007825 * amu), releaseCNO = 25.02 * MeV / (4 * 1.007825 * amu);
+const Q1 = 26.20 * MeV, Q2 = 25.67 * MeV, Q3 = 19.20 * MeV, QCNO = 25.02 * MeV;
+export const releasePP = Q1 / (4 * mH * amu), releaseCNO = QCNO / (4 * mH * amu);
 export const releaseAlpha = 7.275 * MeV / (12 * amu), releaseCarbon = 7.162 * MeV / (15.995 * amu);
 
 // The microphysics of a star of metal fraction Z and initial hydrogen fraction X, by the choices
 //   eos: 'saha' (ionization of H and He, degenerate electrons, pressure ionization, Coulomb energy of the ions) or 'ideal' (fully ionized gas)
 //   opacity: 'tables' (OPAL and Ferguson et al., electron conduction added) or 'kramers' (formulas)
-//   convection: 'mlt' (mixing length theory with ℓ = alpha·H_P) or 'adiabatic' (∇ = ∇ad where convective); mltpp: convection
-//   carries what radiation cannot under the Eddington limit (see eddington)
+//   convection: 'mlt' (mixing length theory with ℓ = alpha·H_P, 1.66 from the calibrated Sun) or 'adiabatic' (∇ = ∇ad where
+//   convective); mltpp: convection carries what radiation cannot under the Eddington limit (see eddington)
 //   neutrinos: whether plasma neutrinos cool the gas
+//   nitrogen: S(0) of ¹⁴N(p,γ)¹⁵O, keV b: 1.68 by Solar fusion III; about 3.2 in the works before 2004, such as NACRE
 //   overshoot: how far convective cores mix beyond their edge, in pressure scale heights (see evolution.mix)
 // Its functions take the local composition last: the mass fractions of hydrogen X, and of carbon C and oxygen O made by burning
-// helium (0 by default); helium is the rest. The radiative opacity counts that carbon and oxygen as metals, up to Z = 0.1.
-export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 2, mltpp = true, neutrinos = true, overshoot = 0 } = {}) => {
+// helium (0 by default); helium is the rest. The radiative opacity counts that carbon and oxygen as metals, up to Z = 0.1, and is
+// linear in them between the tables. Only the burning asks for the nuclei of the CNO cycle among the metals, CN; `cycle` tells how
+// many there are at the start, and with all the oxygen.
+export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 1.66, mltpp = true, neutrinos = true, nitrogen = 1.68, overshoot = 0 } = {}) => {
+    const slowest = onNitrogen(nitrogen);
     const gas = eos === 'saha' ? sahaGas(Z) : idealGas(Z);
     const Zs = [Z, ...[0.03, 0.04, 0.06, 0.08, 0.1].filter(z => z > Z + 1e-6)];
     const tables = opacity === 'tables' ? Zs.map(z => tableOpacity(opacityTables(z))) : null;
@@ -148,10 +181,10 @@ export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tabl
         while (i < Zs.length - 1 && Zs[i + 1] < z) i++;
         if (i === Zs.length - 1 || z <= Zs[0]) return tables[i](rho, T, X);
         const w = (z - Zs[i]) / (Zs[i + 1] - Zs[i]);
-        return Math.exp((1 - w) * Math.log(tables[i](rho, T, X)) + w * Math.log(tables[i + 1](rho, T, X)));
+        return (1 - w) * tables[i](rho, T, X) + w * tables[i + 1](rho, T, X);
     };
     const physics = {
-        settings: { X, Z, eos, opacity, convection, alpha, mltpp, neutrinos, overshoot },
+        settings: { X, Z, eos, opacity, convection, alpha, mltpp, neutrinos, nitrogen, overshoot }, cycle: cycling(Z),
         state: (rho, T, X, C = 0, O = 0) => gas.state(rho, T, X, C, O), pressure: (rho, T, X, C = 0, O = 0) => gas.pressure(rho, T, X, C, O),
         thermo: (rho, T, X, C = 0, O = 0) => gas.thermo(rho, T, X, C, O), // P and u, no derivatives
         // radiative opacity, and with the state of the gas given, conduction added as a parallel path for the heat
@@ -159,7 +192,7 @@ export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tabl
             const kr = radiative(rho, T, X, Z + C + O);
             return state && state.ne > 0 ? 1 / (1 / kr + 1 / conductiveOpacity(rho, T, X, C, O, Z, state.ne)) : kr;
         },
-        burning: (rho, T, X, C, O, state) => burning(rho, T, X, C, O, Z, state, neutrinos),
+        burning: (rho, T, X, C, O, CN, state) => burning(rho, T, X, C, O, CN, Z, state, neutrinos, slowest),
         // ρ at the pressure P and the temperature T (from a guess of ln ρ, if given), T at P and ρ
         density: (P, T, X, C = 0, O = 0, guess = null) => Math.exp(invert(x => Math.log(gas.pressure(Math.exp(x), T, X, C, O)), Math.log(P),
             guess ?? Math.log(Math.max(P - a * T ** 4 / 3, 1e-3 * P) * 0.6 * amu / (k * T)))),
@@ -172,14 +205,25 @@ export const createPhysics = ({ X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tabl
             return mltpp && grad > gradAd && beta < 1 ? eddington(grad, gradAd, beta) : grad;
         }
     };
-    // The photosphere of a star of mass M, radius R and luminosity L, where the grey atmosphere of Eddington has τ = 2/3 and
-    // T = Teff: the pressure above it is P = (2/3)(g / κ + σTeff⁴ / c), so (Pgas + (2/3)σTeff⁴ / c) κ(ρ, Teff) = (2/3) g fixes ρ
+    // The photosphere of a star of mass M, radius R and luminosity L, where a grey atmosphere, T⁴ = ¾Teff⁴(τ + ⅔) (Eddington), has
+    // τ = 2/3 and T = Teff. Its pressure is the weight of the gas above, dP/dτ = g/κ; the light takes σTeff⁴/c of that, and the
+    // rest is integrated for the pressure of the gas from τ = 10⁻³ down, by the trapezoidal rule in ln τ, each step solved for ρ as
+    // κ hangs on it (24 steps: to 0.3%). The κ of the photosphere will not do for the whole atmosphere: higher up, where there is less
+    // H⁻, it is far lower. With it the pressure came out 1.6 times too low in the Sun and up to 5 times in stars that leave the giants
+    // at 6000–8000 K, and cool stars 5% too large
     physics.photosphere = (M, R, L, X) => {
-        const T = (L / (4 * Math.PI * sigma * R * R)) ** 0.25, g = G * M / (R * R), rad = a * T ** 4 / 3, above = 2 / 3 * sigma * T ** 4 / c;
-        const lnRho = invert(x => {
-            const rho = Math.exp(x);
-            return Math.log(gas.pressure(rho, T, X) - rad + above) + Math.log(physics.opacity(rho, T, X));
-        }, Math.log(2 / 3 * g), Math.log(2 / 3 * g / 0.34 * 0.6 * amu / (k * T)));
+        const T = (L / (4 * Math.PI * sigma * R * R)) ** 0.25, g = G * M / (R * R), light = sigma * T ** 4 / c, top = 1e-3, steps = 24, h = Math.log(2 / 3 / top) / steps;
+        let tau = top, t = 0, lnRho = 0, P = 0, push = 0; // of the gas: its pressure, and dP/d ln τ
+        const gasAt = x => gas.pressure(Math.exp(x), t, X) - a * t ** 4 / 3, pushAt = x => tau * (g / physics.opacity(Math.exp(x), t, X) - light);
+        for (let i = 0; i <= steps; i++) {
+            if (i) tau = top * Math.exp(i * h);
+            t = T * (0.75 * (tau + 2 / 3)) ** 0.25;
+            if (i) {
+                const known = P + h / 2 * push;
+                lnRho = invert(x => (gasAt(x) - h / 2 * pushAt(x) - known) / P, 0, lnRho + h / 2);
+            } else lnRho = invert(x => Math.log((gasAt(x) + top * light) * physics.opacity(Math.exp(x), t, X)), Math.log(top * g), Math.log(top * g / 0.34 * 0.6 * amu / (k * t)));
+            P = gasAt(lnRho), push = pushAt(lnRho);
+        }
         const rho = Math.exp(lnRho);
         return { T, rho, P: gas.pressure(rho, T, X) };
     };

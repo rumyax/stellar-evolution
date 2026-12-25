@@ -133,3 +133,29 @@ export const electrons = (n, T) => {
         thetaN: byN * down(spline, rowsSlope, 3), thetaT: byT * down(slope, rowsAt, 3)
     };
 };
+
+// The exchange energy of these electrons. Those of like spin keep apart (Pauli), so a gas of electrons repels itself less than an
+// even cloud of its charge would, and its energy and pressure are a little lower: by 0.3% of the whole pressure in the center of
+// the Sun, by up to 2.7% in the outer layers of a white dwarf. To first order in e² the free energy of a volume is
+//   f = −(3/4π) e² kF n g(t) φ(x), kF = (3π²n)^⅓:
+// that of cold electrons (Dirac 1930); g for their heat, t = kT over the Fermi energy ħ²kF²/2me, by the fit of Perrot &
+// Dharma-wardana (1984), which falls from 1 to 4/9t; and φ for their speed, x = ħkF/me c, that of cold electrons again (MacDonald &
+// Vosko 1979): fast charges also act on each other as currents, so φ falls from 1 through 0 at x = 2.5 to −½. The pressure is within
+// 0.1% of that of the electrons from the integral over all pairs of them above 10⁶ K, within 0.03% above 10⁷ K (see checks.js).
+// P = n ∂f/∂n − f and U = f − T ∂f/∂T, with their derivatives by ln n (…N) and ln T (…T), not of their logs, as both pass through 0
+const lambda = h / (2 * Math.PI * me * c), e2 = 4.80320471e-10 ** 2;
+export const exchange = (n, T) => {
+    const kF = Math.cbrt(3 * Math.PI * Math.PI * n), x = lambda * kF, t = 2 * k * T / (mc2 * x * x), t2 = t * t, cold = -0.75 / Math.PI * e2 * kF * n;
+    // g and its first two derivatives by ln t
+    const a2 = 3.04363 * t2, a3 = -0.09227 * t2 * t, a4 = 1.7035 * t2 * t2, A = 0.75 + a2 + a3 + a4, b2 = 8.31051 * t2, b4 = 5.1105 * t2 * t2, B = 1 + b2 + b4;
+    const z = 2 / t, q = z / Math.sinh(z), dA = (2 * a2 + 3 * a3 + 4 * a4) / A, dB = (2 * b2 + 4 * b4) / B, slope = dA - dB - q;
+    const g = Math.tanh(1 / t) * A / (0.75 * B), g1 = g * slope;
+    const g2 = g1 * slope + g * ((4 * a2 + 9 * a3 + 16 * a4) / A - dA * dA - (4 * b2 + 16 * b4) / B + dB * dB - q * (z / Math.tanh(z) - 1));
+    // φ = 1 − 3s²/2, s = √(1 + x²) / x − asinh(x) / x², and its by ln x
+    const w = Math.sqrt(1 + x * x), arc = Math.asinh(x) / (x * x), s = w / x - arc, s1 = 2 * (arc - 1 / (x * w)), s2 = 2 * (x / (w * w * w) - s1);
+    const phi = 1 - 1.5 * s * s, phi1 = -3 * s * s1, phi2 = -3 * (s1 * s1 + s * s2);
+    // of G = gφ, as t goes as T n^(−⅔) and x as n^⅓
+    const G = g * phi, GT = g1 * phi, GN = (g * phi1 - 2 * GT) / 3, GTT = g2 * phi, GNT = (g1 * phi1 - 2 * GTT) / 3, GNN = (g * phi2 - 4 * g1 * phi1 + 4 * GTT) / 9;
+    const P = cold * (G / 3 + GN), U = cold * (G - GT);
+    return { P, U, PN: 4 / 3 * P + cold * (GN / 3 + GNN), PT: cold * (GT / 3 + GNT), UN: 4 / 3 * U + cold * (GN - GNT), UT: cold * (GT - GTT) };
+};

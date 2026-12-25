@@ -24,8 +24,8 @@ export const toutZAMS = M => ({
 
 // the state of a cell: what the equations need of the equation of state, κ, and ε, the burning less the neutrinos; the rest of the
 // state of the gas (state) and the burning by its parts (burn) for describe
-const cellState = (physics, rho, T, X, C, O) => {
-    const state = physics.state(rho, T, X, C, O), burn = physics.burning(rho, T, X, C, O, state), { P, u, beta, gradAd, cP, delta } = state;
+const cellState = (physics, rho, T, X, C, O, CN) => {
+    const state = physics.state(rho, T, X, C, O), burn = physics.burning(rho, T, X, C, O, CN, state), { P, u, beta, gradAd, cP, delta } = state;
     return { rho, T, P, u, beta, gradAd, cP, delta, kappa: physics.opacity(rho, T, X, C, O, state), eps: burn.pp + burn.cno + burn.alpha + burn.carbon - burn.neutrino, state, burn };
 };
 
@@ -54,6 +54,13 @@ export const work = (P, rho, P0, rho0) => {
 // degenerate core. A cell is computed again only when its ln ρ or ln T change: of the perturbed points of the Jacobian, those of
 // the other unknowns leave all cells as they were.
 //
+// No layer gives off that heat faster than in the time it would take to fall, √(r³ / Gm): in a shorter step it is spread over that
+// time. Where hydrogen recombines under the surface of a giant, at 4000–9000 K, κ hangs so steeply on T that the layer flares up or
+// dies down by a factor of e within some ten hours. A real envelope takes months to fall and cannot follow; it pulsates instead, as
+// Mira does. A star in balance at all times would follow, and in the short steps that a helium flash asks for its surface would run
+// away. Healthy envelopes do not notice: they change over many falls. `pace` is the share of the fall that is to be the least, 1 but
+// after failed steps (see evolve)
+//
 // With `float` the mesh floats from the cell float.from up (see mesh.regrid), and a block has two more unknowns. One is the place
 // of the outer face of the cell: the mass between it and the face `from`, or the surface, whichever is less, in units of the cell
 // as it starts. The other is the stretch of the mesh, one number for all floating cells, kept in each block so that the Jacobian
@@ -63,8 +70,8 @@ export const work = (P, rho, P0, rho0) => {
 // The matter flows through these cells, so each piece of it gives off its heat from the state of the cell it was in before:
 // `previous` then has the masses dm of the old cells and the mass `lost` from the surface since (g), and may have other cells
 // there
-export const solve = (model, { previous = null, dt = 0, float = null, ...options } = {}) => {
-    const { M, physics, X, C, O } = model, N = model.dm.length, dm = Float64Array.from(model.dm), { m } = faceMasses(dm, M), Lscale = model.L[N];
+export const solve = (model, { previous = null, dt = 0, pace = 1, float = null, ...options } = {}) => {
+    const { M, physics, X, C, O, CN } = model, N = model.dm.length, dm = Float64Array.from(model.dm), { m } = faceMasses(dm, M), Lscale = model.L[N];
     const nv = float ? 6 : 4, from = float ? float.from : N, unit = model.dm.slice(), y = new Float64Array(N * nv);
     // the masses of the floating part below and above its faces; the unknown of a face is the smaller of the two at the start
     const ends = bothEnds(dm, from), { below, above } = ends, floating = above[from], deep = Array.from(below, (x, j) => x < above[j]);
@@ -108,17 +115,18 @@ export const solve = (model, { previous = null, dt = 0, float = null, ...options
             for (let k = from; k < N; k++) if (!(dm[k] > 0)) return F.fill(NaN);
         }
         for (let k = 0; k < N; k++) if (y[nv * k] !== known[2 * k] || y[nv * k + 1] !== known[2 * k + 1]) {
-            cells[k] = cellState(physics, Math.exp(y[nv * k]), Math.exp(y[nv * k + 1]), X[k], C[k], O[k]);
+            cells[k] = cellState(physics, Math.exp(y[nv * k]), Math.exp(y[nv * k + 1]), X[k], C[k], O[k], CN[k]);
             if (base) known[2 * k] = y[nv * k], known[2 * k + 1] = y[nv * k + 1];
         }
         for (let k = 0; k < N; k++) lnP[k] = Math.log(cells[k].P), lnR[k + 1] = y[nv * k + 2];
         for (let k = 0; k < N; k++) {
             const o = nv * k, r = Math.exp(lnR[k + 1]), L = y[o + 3] * Lscale, cell = cells[k];
-            const grav = !previous ? 0 : k >= from ? -gather(k, ends, dm[k], j => taken(cell, j)) / dm[k] / dt
-                : previous.lnT ? -cell.cP * cell.T * (y[o + 1] - previous.lnT[k] - cell.gradAd * (lnP[k] - previous.lnP[k])) / dt : -taken(cell, k) / dt;
+            const time = Math.max(dt, pace * Math.sqrt(r ** 3 / (G * m[k + 1])));
+            const grav = !previous ? 0 : k >= from ? -gather(k, ends, dm[k], j => taken(cell, j)) / dm[k] / time
+                : previous.lnT ? -cell.cP * cell.T * (y[o + 1] - previous.lnT[k] - cell.gradAd * (lnP[k] - previous.lnP[k])) / time : -taken(cell, k) / time;
             if (base && gather && k >= from) {
                 const shift = 1e-4 * dm[k];
-                shifted[k] = (gather(k, ends, dm[k], j => taken(cell, j), shift) / dt + grav * dm[k]) / shift / Lscale;
+                shifted[k] = (gather(k, ends, dm[k], j => taken(cell, j), shift) / time + grav * dm[k]) / shift / Lscale;
             }
             F[o] = 3 * lnR[k + 1] - Math.log((k > 0 ? Math.exp(3 * lnR[k]) : 0) + 3 * dm[k] / (4 * Math.PI * cell.rho));
             F[o + 1] = (L - (k > 0 ? y[o + 3 - nv] * Lscale : 0) - dm[k] * (cell.eps + grav)) / Lscale;
@@ -190,7 +198,7 @@ export const solve = (model, { previous = null, dt = 0, float = null, ...options
 // A first guess for a star of mass M (Msun): the polytrope n = 3 of the radius of Tout's fit, under an atmosphere up to the
 // photosphere of Tout's luminosity, with L(m) shaped by the burning of the guess; built on 3000 cells even in s, then remeshed
 export const guess = (Mstar, physics, cells) => {
-    const M = Mstar * Msun, fit = toutZAMS(Mstar), R = fit.R * Rsun, Ls = fit.L * Lsun, N = 3000, X0 = physics.settings.X;
+    const M = Mstar * Msun, fit = toutZAMS(Mstar), R = fit.R * Rsun, Ls = fit.L * Lsun, N = 3000, X0 = physics.settings.X, CN0 = physics.cycle.start;
     const le = laneEmden(3), ph = physics.photosphere(M, R, Ls, X0);
     const rhoc = le.densityContrast * 3 * M / (4 * Math.PI * R ** 3), Pc = le.pressureFactor * G * M * M / R ** 4;
     const inside = new Float64Array(N + 1), above = new Float64Array(N + 1);
@@ -206,11 +214,11 @@ export const guess = (Mstar, physics, cells) => {
         const Ppoly = Pc * theta ** 4, rhoPoly = rhoc * theta ** 3, Tpoly = rhoPoly > 0 ? physics.temperature(Ppoly, rhoPoly, X0) : 0;
         const P = Ppoly + ph.P, T = ((Tpoly || 0) ** 4 + ph.T ** 4) ** 0.25;
         lnT[k] = Math.log(T), lnRho[k] = Math.log(physics.density(P, T, X0));
-        const rho = Math.exp(lnRho[k]), { pp, cno } = physics.burning(rho, T, X0, 0, 0, physics.state(rho, T, X0));
+        const rho = Math.exp(lnRho[k]), { pp, cno } = physics.burning(rho, T, X0, 0, 0, CN0, physics.state(rho, T, X0));
         L[k + 1] = L[k] + dm[k] * (pp + cno);
     }
     for (let k = 1; k <= N; k++) L[k] *= Ls / L[N];
-    return remesh({ M, physics, dm, lnRho, lnT, lnR, L, X: new Float64Array(N).fill(X0), C: new Float64Array(N), O: new Float64Array(N) }, cells);
+    return remesh({ M, physics, dm, lnRho, lnT, lnR, L, X: new Float64Array(N).fill(X0), C: new Float64Array(N), O: new Float64Array(N), CN: new Float64Array(N).fill(CN0) }, cells);
 };
 
 // The model of another mass by homology, as a first guess: q kept, r ∝ R, ρ ∝ M / R³, T ∝ M / R, L ∝ L, with R and L by Tout's fit
@@ -218,7 +226,8 @@ export const rescale = (model, Mstar) => {
     const M0 = model.M / Msun, f0 = toutZAMS(M0), f1 = toutZAMS(Mstar), fM = Mstar / M0, fR = f1.R / f0.R, fL = f1.L / f0.L;
     return {
         M: Mstar * Msun, physics: model.physics, dm: model.dm.map(x => x * fM), lnRho: model.lnRho.map(x => x + Math.log(fM / fR ** 3)),
-        lnT: model.lnT.map(x => x + Math.log(fM / fR)), lnR: model.lnR.map(x => x + Math.log(fR)), L: model.L.map(x => x * fL), X: model.X.slice(), C: model.C.slice(), O: model.O.slice()
+        lnT: model.lnT.map(x => x + Math.log(fM / fR)), lnR: model.lnR.map(x => x + Math.log(fR)), L: model.L.map(x => x * fL),
+        X: model.X.slice(), C: model.C.slice(), O: model.O.slice(), CN: model.CN.slice()
     };
 };
 
@@ -242,12 +251,12 @@ const at = (xs, ys, x) => {
 // The physics of a solved model: its global numbers, convective zones and profiles. Cells give the state at their mass centers,
 // faces the gradients, faces 1..N−1 between cells, face N over the half cell under the photosphere.
 export const describe = model => {
-    const { M, physics, dm, lnRho, lnT, lnR, L, X, C, O } = model, N = dm.length, { inside, m } = faceMasses(dm, M), Z = physics.settings.Z;
+    const { M, physics, dm, lnRho, lnT, lnR, L, X, C, O, CN } = model, N = dm.length, { inside, m } = faceMasses(dm, M), Z = physics.settings.Z;
     const R = Math.exp(lnR[N]), Ls = L[N], ph = physics.photosphere(M, R, Ls, X[N - 1]);
-    const states = Array.from(dm, (_, k) => cellState(physics, Math.exp(lnRho[k]), Math.exp(lnT[k]), X[k], C[k], O[k]));
+    const states = Array.from(dm, (_, k) => cellState(physics, Math.exp(lnRho[k]), Math.exp(lnT[k]), X[k], C[k], O[k], CN[k]));
     const cell = states.map((s, k) => ({
         q: (inside[k] + dm[k] / 2) / M, r: Math.cbrt((Math.exp(3 * lnR[k]) + Math.exp(3 * lnR[k + 1])) / 2) / R,
-        X: X[k], Y: 1 - X[k] - Z - C[k] - O[k], C: C[k], O: O[k], rho: s.rho, T: s.T, P: s.P, beta: s.beta, mu: s.state.mu, eta: s.state.eta, ne: s.state.ne,
+        X: X[k], Y: 1 - X[k] - Z - C[k] - O[k], C: C[k], O: O[k], CN: CN[k], rho: s.rho, T: s.T, P: s.P, beta: s.beta, mu: s.state.mu, eta: s.state.eta, ne: s.state.ne,
         theta: s.state.theta, ionized: s.state.ionized ?? 1, gradAd: s.gradAd, kappa: s.kappa, ...s.burn
     }));
     const face = [];

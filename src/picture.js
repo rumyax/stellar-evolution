@@ -69,7 +69,7 @@ const diagram = tracks => {
     const heaviest = Math.max(...tracks.map(t => t.M));
     for (const { M, history: [h] } of tracks) {
         out.push(`<circle cx="${X(h.Teff).toFixed(1)}" cy="${Y(h.L).toFixed(1)}" r="5" fill="${color(h.Teff)}" stroke="${ink.page}" stroke-width="2"/>`);
-        if (![0.9, 1.2].includes(M)) text(X(h.Teff) - 13, Y(h.L) + (M === 10 ? -4 : 22), M === heaviest ? `${M} M☉` : String(M), { size: 20, fill: ink.text, anchor: 'end', halo: true });
+        if (![0.9, 1.2].includes(M)) text(X(h.Teff) - 13, Y(h.L) + (M === 10 ? -4 : M === heaviest ? 24 : 22), M === heaviest ? `${M} M☉` : String(M), { size: 20, fill: ink.text, anchor: 'end', halo: true });
     }
     out.push(`<circle cx="${X(5772).toFixed(1)}" cy="${Y(1).toFixed(1)}" r="8" fill="none" stroke="#ffffff" stroke-width="2"/><circle cx="${X(5772).toFixed(1)}" cy="${Y(1).toFixed(1)}" r="1.8" fill="#ffffff"/>`);
     // the axes and the names of the regions
@@ -79,7 +79,7 @@ const diagram = tracks => {
     text((m.left + width - m.right) / 2, height - 18, 'Effective temperature, K', { size: 24, fill: ink.text });
     text(36, (m.top + height - m.bottom) / 2, 'Luminosity, L☉', { size: 24, fill: ink.text, rotate: -90 });
     const nuclei = all.reduce((L, h) => h.Teff > 3.5e4 && h.Teff < 1.1e5 ? Math.max(L, h.L) : L, 1.6e4); // their name goes above their tracks
-    for (const [T, L, label, anchor] of [[13500, 22, 'main sequence', 'end'], [2420, 1.9e5, 'red supergiants', 'end'], [2330, 5e3, 'AGB', 'end'], [3420, 38, 'red giants', 'start'], [62000, 1.45 * nuclei, 'nuclei of planetary nebulae', 'middle'], [40000, 0.06, 'white dwarfs', 'end']])
+    for (const [T, L, label, anchor] of [[13500, 22, 'main sequence', 'end'], [2420, 1.9e5, 'red supergiants', 'end'], [2330, 1.4e3, 'AGB', 'end'], [3420, 38, 'red giants', 'start'], [62000, 1.45 * nuclei, 'nuclei of planetary nebulae', 'middle'], [40000, 0.06, 'white dwarfs', 'end']])
         text(X(T), Y(L), label, { size: 24, fill: ink.strong, anchor, halo: true });
     return done();
 };
@@ -106,9 +106,15 @@ const life = history => {
     text((m.left + middle - gap) / 2, height - 18, 'time left before it leaves the giant branch', { size: 24, fill: ink.text });
     text((middle + gap + width - m.right) / 2, height - 18, 'time since', { size: 24, fill: ink.text });
     text(36, (m.top + height - m.bottom) / 2, 'Radius, R☉', { size: 24, fill: ink.text, rotate: -90 });
-    // the times by name: in dark ink on the strip where it is broad and high enough, else over it
+    // the times by name: in dark ink on the strip where it is broad and high enough, else over it; each in the middle of its time, but
+    // not out over the left edge of it nor up against the name before (a letter is some 10.6 wide)
     const start = phase => X(history.find(h => h.phase === phase).age), xsOf = { giant: start('red giant'), flash: start('helium flash'), clump: start('helium burning'), agb: start('asymptotic giant') };
-    const now = history.findLast(h => h.age <= 4.57e9), label = (from, to, name) => text((from + to) / 2, Y(0.075), name, { size: 20, fill: ink.page });
+    const now = history.findLast(h => h.age <= 4.57e9);
+    let written = 0;
+    const label = (from, to, name) => {
+        const half = 5.3 * name.length, x = Math.max((from + to) / 2, from + 5 + half, written + 16 + half);
+        text(x, Y(0.075), name, { size: 20, fill: ink.page }), written = x + half;
+    };
     label(X(0), xsOf.giant, 'main sequence'), label(xsOf.giant, xsOf.flash, 'red giant'), label(xsOf.clump, xsOf.agb, 'red clump'), label(xsOf.agb, middle - gap, 'asymptotic giant');
     out.push(`<circle cx="${X(now.age).toFixed(1)}" cy="${Y(now.R).toFixed(1)}" r="7" fill="none" stroke="#ffffff" stroke-width="2.4"/>`);
     text(X(now.age) + 2, Y(now.R) - 18, 'today', { size: 20, fill: ink.strong });

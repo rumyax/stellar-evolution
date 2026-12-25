@@ -75,8 +75,9 @@ const resample = table => {
     });
 };
 
-// the joined tables for the metal fraction Z, interpolated linearly between the two nearest Z of OPAL: one per X that both sets
-// have at those Z
+// the joined tables for the metal fraction Z: one per X that both sets have at the two nearest Z of OPAL, κ itself linear between
+// those, as the metals add to it in proportion (its logarithm, taken so at first, made κ 3% too low at the base of the convective
+// zone of the Sun)
 export const opacityTables = Z => {
     const { opal, ferguson } = read(), same = (a, b) => Math.abs(a - b) < 1e-6;
     const Zs = [...new Set(opal.map(t => t.Z))].sort((a, b) => a - b), hi = Zs.findIndex(z => z >= Z - 1e-9);
@@ -88,7 +89,7 @@ export const opacityTables = Z => {
         const [t0, t1] = bracket.map(z => resample(find(set, X, z)));
         if (!t1) return t0;
         const w = (Z - bracket[0]) / (bracket[1] - bracket[0]);
-        return t0.map((row, r) => row.map((v, c) => v + w * (t1[r][c] - v)));
+        return t0.map((row, r) => row.map((v, c) => Math.log10((1 - w) * 10 ** v + w * 10 ** t1[r][c])));
     };
     const grids = Xs.map(X => {
         const high = atZ(opal, X), low = atZ(ferguson, X);

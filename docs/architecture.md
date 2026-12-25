@@ -26,10 +26,10 @@ reports           report.js (zams, page, figure, legend)   tracks-report.js   su
 | `polytrope.js` | Lane–Emden by RK4 | `laneEmden`, `atMassFraction` |
 | `polytropes.js` | stage 0 checks (`npm run polytropes`) | `henyey`, `exact` |
 | `solver.js` | Newton on block-tridiagonal systems | `newton` |
-| `electrons.js` | Fermi–Dirac integrals, the electron table | `fermiDirac`, `electronGas`, `electronTable`, `electrons` |
+| `electrons.js` | Fermi–Dirac integrals, the electron table, the exchange energy of the electrons | `fermiDirac`, `electronGas`, `electronTable`, `electrons`, `exchange` |
 | `eos.js` | equations of state: ideal, Saha, with their derivatives | `idealGas`, `sahaGas`, `differences`, `invert` |
 | `opacity.js` | OPAL + Ferguson tables joined and interpolated | `opacityTables`, `tableOpacity` |
-| `physics.js` | the microphysics bundle of a composition | `createPhysics`, `burning`, `plasmaNeutrinos`, `conductiveOpacity`, `mixingLength`, `release*` |
+| `physics.js` | the microphysics bundle of a composition | `createPhysics`, `plasmaNeutrinos`, `conductiveOpacity`, `mixingLength`, `release*` |
 | `mesh.js` | the mesh: Lagrangian, floating above the shells of asymptotic giants | `faceMasses`, `cellMasses`, `remesh`, `refine`, `fallAcross`, `regrid`, `bothEnds`, `gatherer`, `shed` |
 | `star.js` | the static star: equations, solve, guesses, description | `solve`, `work`, `zams`, `guess`, `rescale`, `describe`, `toutZAMS` |
 | `evolution.js` | the time steps of a life | `evolve`, `zamsStar`, `phaseOf`, `wind` |
@@ -54,7 +54,10 @@ reports           report.js (zams, page, figure, legend)   tracks-report.js   su
   dm[N],             cell masses, g (cell 0 at the center)
   lnRho[N], lnT[N],  of the cells
   lnR[N+1], L[N+1],  of the faces; face k is the inner face of cell k; lnR[0] = −∞, L[0] = 0, face N is the photosphere
-  X[N], C[N], O[N] } hydrogen, carbon, oxygen by mass; helium is 1 − X − Z − C − O, Z (metals) fixed in physics.settings
+  X[N], C[N], O[N], hydrogen, and carbon and oxygen made by burning helium, by mass; helium is 1 − X − Z − C − O, Z (metals) fixed
+                     in physics.settings
+  CN[N] }            of the metals, the nuclei in the CNO cycle, by mass as ¹⁴N: from physics.cycle.start (their carbon and nitrogen) up to
+                     physics.cycle.all, as their oxygen joins; no part of the sum above
 ```
 
 Near the surface cells hold ~10⁻¹² of the mass, so `faceMasses` sums masses from both ends (`inside` from the center, `above`
@@ -65,8 +68,8 @@ from the surface) and positions are told by s = ln(m_inside / m_above).
   `pp` and `cno`, `zones` (convective, each `{ q: [from, to], r: [from, to] }`), `Lhelium`, `Lneutrino` (L☉), `Tmax`, `qTmax`,
   `heliumCore` (m/M where X > 0.01 starts), `carbonCore` (where Y > 0.01 starts), `shell` (m/M where 5% and 95% of the hydrogen
   burns), `burning` (m/M and r/R of 50% and 90% of L), `quarterRadius`, `halfRadius`, `cells`
-- `cell[k]`: q, r (r/R), X, Y, C, O, rho, T, P, beta, mu, eta, ne, theta, ionized, gradAd, kappa, pp, ppRelease, cno, alpha,
-  carbon, neutrino (erg g⁻¹ s⁻¹)
+- `cell[k]`: q, r (r/R), X, Y, C, O, CN, rho, T, P, beta, mu, eta, ne, theta, ionized, gradAd, kappa, pp, ppRelease, cno, alpha,
+  carbon, neutrino (erg g⁻¹ s⁻¹), joining (the share of the oxygen of the metals that joins the CNO cycle, s⁻¹)
 - `face[k]` (faces 1..N): q, r, L (L/L_surface), gradRad, gradAd, grad, hp (pressure scale height in R)
 
 **A history record** (one per model of a track): age, dt (years), iterations, phase, M (Msun), envelope (Msun above the hydrogen
@@ -81,11 +84,12 @@ base of its envelope for ~10% of L). `evolution.phaseOf` gives the phase of a re
 not keep the raw model arrays.
 
 **A state** of `evolve`, kept every 200 steps after the mesh has followed the star: `{ steps, failures, age, dt (years), clock
-(age and dt in seconds, as they run), L0, ignited, trend (how each shell changed over the last step, from which Newton starts the
-next; with `lnDm`, the masses of the cells, where the mesh floats), model }`, all in plain arrays and numbers, so
-that it goes through JSON without losing a digit. `evolve(..., { start: state })` goes on from its model; with the records up to
-it as `start.history` it is the same run, digit for digit. The last state of a run is `state-<M>.json`, the one 200–400 steps
-before the end `restart-<M>.json` (`state.json`, `restart.json` for the Sun).
+(age and dt in seconds, as they run), L0, ignited, rest (the steps for which the floating cells still stay as they are), pace,
+trend (how each shell changed over the last step, from which Newton starts the next; with `lnDm`, the masses of the cells, where
+the mesh floats), model }`, all in plain arrays and numbers, so that it goes through JSON without losing a digit. `evolve(..., {
+start: state })` goes on from its model; with the records up to it as `start.history` it is the same run, digit for digit. The
+last state of a run is `state-<M>.json`, the one 200–400 steps before the end `restart-<M>.json` (`state.json`, `restart.json`
+for the Sun).
 
 ## The static star (`star.js`)
 
@@ -99,15 +103,18 @@ pressure   ln P(k) = ln( P(k+1) + G m(k+1) dm̄ / 4π r⁴(k+1) )             dm
 transport  ln T(k) − ln T(k+1) = ∇ (ln P(k) − ln P(k+1))                  ∇ = ∇rad, or MLT where ∇rad > ∇ad
 ```
 
-The last block closes on the photosphere of a grey atmosphere: τ = 2/3, T = Teff, P = (2/3)(g/κ + σTeff⁴/c).
+The last block closes on the photosphere of a grey atmosphere: τ = 2/3, T = Teff, P the weight of the gas above
+(`physics.photosphere`).
 ε = ε_pp + ε_CNO + ε_3α + ε_¹²C(α,γ) − ε_ν. ε_grav, in a time step, by the first law:
 ε_grav = −(u − u₀ + ∫P d(1/ρ)) / dt, u₀, P₀, ρ₀ of the same shell at the start of the step at its new composition, the work
 (`work`) along a power law from P₀, ρ₀ to P, ρ (`heat: 'entropy'` selects −cP T (d ln T − ∇ad d ln P)/dt instead, for tests).
+For dt a layer takes no less than its free-fall time √(r³/Gm) (times `pace`, 1 but after failed steps), as in shorter steps the
+surface of a giant in balance runs away ([numerics.md](numerics.md), The helium flash).
 
-`solve(model, { previous, dt, float, ...newton options })` changes the model in place. A cell's state (EOS, κ, burning) is computed
-again only when its ln ρ or ln T changed: of the 12 perturbed residual calls of the Jacobian, those of ln r and L reuse all cells.
-Newton's scale: 1 for the logs, `1e4 · max(|L|, 0.1 L_surface)` for L (L converges to 10⁻⁴); damping caps the largest log
-correction at `maxStep` (0.5); L is not damped.
+`solve(model, { previous, dt, pace, float, ...newton options })` changes the model in place. A cell's state (EOS, κ, burning) is
+computed again only when its ln ρ or ln T changed: of the 12 perturbed residual calls of the Jacobian, those of ln r and L reuse
+all cells. Newton's scale: 1 for the logs, `1e4 · max(|L|, 0.1 L_surface)` for L (L converges to 10⁻⁴); damping caps the largest
+log correction at `maxStep` (0.5); L is not damped.
 
 **On a floating mesh** (`float: { from, shares }`) the blocks have six unknowns. The two more: the place of face k + 1, by the
 mass between it and the face `from` or the surface, whichever is less (in units of the cell as it starts), and the stretch of the
@@ -159,20 +166,24 @@ stop?      maxAge; until 'hydrogen' (Xc < 1e-4); 'helium' (the flash: L_He > 100
            'agb' (no H and He in the center, η_c > 3, envelope < 0.1 core: 'AGB tip'; or Tc > 600 MK: 'carbon');
            'dwarf' (phase white dwarf and L < dwarfL, 10⁻³ L☉ by default: 'white dwarf'; or 'carbon')
 float      with no H and He in a degenerate center (η_c > 3) the mesh floats from the lowest cell above which all matter is that of
-           the middle of the envelope, to 10⁻³ in X, C, O, or to 0.05 below 10⁷ K (`floatingFrom`), if at least 30 cells do
+           the middle of the envelope, to 10⁻³ in X, C, O, CN, or to 0.05 below 10⁷ K (`floatingFrom`), if at least 30 cells do
 wind       Ṁ (`evolution.wind`: Reimers; Blöcker on the AGB with a degenerate core while its pulsation period, by Ostlie & Cox,
            exceeds 100 days, fading to 50; past the AGB above 8000–12 000 K the wind of a planetary nebula nucleus, Miller
            Bertolami's after Pauldrach), shed from above the envelope base (X ≥ 0.9 Xs), ≤ half of it; from the outer half of floating cells
-burn       start-of-step rates: X exactly (dX/dt = −aX² − bX), then Y, C, O by backward Euler; convective zones mixed (with
+burn       start-of-step rates: X exactly (dX/dt = −aX² − bX), b growing as the oxygen of the metals joins CN by the hydrogen it meets
+           over the step (∫X dt); then Y, C, O by backward Euler; convective zones mixed (with
            overshoot of a core, and the surface skin with the envelope); a zone whose base is hotter than 10⁸ K is mixed in two
-           parts, below and above the edge of the hydrogen-free core (X < 10⁻⁴), so a late helium flash takes in no hydrogen
+           parts, below and above the edge of the hydrogen-free core (X < 10⁻¹⁰), and so are all zones above it, so a late
+           helium flash takes in no hydrogen
 start      the floating cells split and merged (regrid); then each shell extrapolated as it changed over the last step (if the
            Lagrangian mesh did not change, or where the mesh floats), with the masses of the floating cells
 solve      the structure, ε_grav from the start state at the new composition
 Heun       burn again from the start at the mean of the rates of both ends, mix, solve again (second order in dt); floating cells
            burn at the rates of the start, and take the composition of the matter now in them, before the second solve and after it
-fail?      on a Newton failure, back to the start, dt / 2; 'failed' below 10⁻⁶ yr. The next try is not extrapolated, but where the
-           mesh floats only a second failure in a row drops the extrapolation
+fail?      on a Newton failure, back to the start, dt / 2; 'failed' below 10⁻⁶ yr. The next try is not extrapolated. Where the mesh
+           floats, first the same dt once more with the floating cells neither split nor merged, which then stay so for ten steps
+           (`rest`); then dt / 2, and only a second halving in a row drops the extrapolation. Each halving also halves the share
+           of its fall that a layer takes at least for its heat (`pace`), which grows back by a quarter a step
 dt next    the largest of the changes against their allowances, ×(0.3…1.25), ×0.8 if Newton took more than 15 iterations:
            Xc 0.01, Yc 0.01, helium core min(coreStep, shellStep × shell width), C/O core coreStep (both in units of the mass),
            envelope 5% (when there is a wind), Tc 1%, ρc 3%, Tmax 1%, L_He + 10⁻³ L 10% (inside); L 2%, R 2%, Teff 1% (the
@@ -191,18 +202,22 @@ reason, steps, failures, settings, restart, state }`.
 
 ## The microphysics (`physics.js` and below)
 
-`createPhysics({ X, Z, eos, opacity, convection, alpha, neutrinos, overshoot, mltpp })` returns `{ settings, state, pressure,
-thermo, opacity, burning, density, temperature, gradient, photosphere }`, each taking the local composition last (X, C, O):
+`createPhysics({ X, Z, eos, opacity, convection, alpha, neutrinos, nitrogen, overshoot, mltpp })` returns `{ settings, cycle, state,
+pressure, thermo, opacity, burning, density, temperature, gradient, photosphere }`, each taking the local composition last (X, C, O;
+the burning CN as well):
 
 - `state(ρ, T, X, C, O)`: P, u, β, μ, ionized, ne, η, θ, and the derivatives χρ, χT, cV by formulas, Γ1, ∇ad, cP, δ from them;
   `differences` takes the same three by central differences of P and u, for the checks
-- `sahaGas`: Saha balance of H and He in logs with logistic shares, occupation probabilities, electrons from the table
-  (bicubic over log ne 8–34, log T 3–10), C, O and metals fully ionized, the Chabrier–Potekhin Coulomb correction, radiation;
-  `invert` (Illinois regula falsi) finds ρ or T at a given P
-- `opacity(ρ, T, X, C, O, state)`: tables at Z + C + O (interpolated in Z up to 0.1), bicubic in log T and log R, linear in X;
+- `sahaGas`: Saha balance of H and He in logs with logistic shares, occupation probabilities, electrons from the table (bicubic
+  over log ne 8–34, log T 3–10), C, O and metals fully ionized, the Chabrier–Potekhin Coulomb correction, the exchange energy of
+  the free electrons by formulas (`exchange`), radiation; `invert` (Illinois regula falsi) finds ρ or T at a given P
+- `opacity(ρ, T, X, C, O, state)`: tables at Z + C + O (up to 0.1), κ bicubic in log T and log R, linear in X and in Z;
   conduction (Yakovlev & Urpin) added in parallel when the state is given
-- `burning(ρ, T, X, C, O, state)`: pp (branches by ³He equilibrium, `ppRelease` the energy per gram of hydrogen), CNO, 3α,
+- `burning(ρ, T, X, C, O, CN, state)`: pp (branches by ³He equilibrium, `ppRelease` the energy per gram of hydrogen), CNO at the
+  pace of ¹⁴N(p,γ) on CN (`nitrogen` its S(0), 1.68 keV b; `tunnelling` makes a rate of an S-factor), `joining` by ¹⁶O(p,γ), 3α,
   ¹²C(α,γ) (Caughlan & Fowler × 1.7), screening min(weak, ion sphere), plasma neutrinos (Itoh et al.)
+- `photosphere(M, R, L, X)`: T, ρ and P at τ = 2/3 of a grey atmosphere, dP/dτ = g/κ integrated from τ = 10⁻³ in 24 implicit steps of
+  ln τ, 0.4 ms a call
 - `gradient(∇rad, ∇ad, state)`: mixing length theory (Böhm-Vitense in Kippenhahn's form), α H_P; with `mltpp` (the default)
   a convective ∇ is held softly below ∇_E = 1/4(1 − β), where radiation alone would carry the Eddington luminosity and the gas
   pressure would rise outward: ∇ = ∇ad + x / (1 + (x/w)⁴)^¼, x = ∇ − ∇ad, w = ∇_E − ∇ad (at least 10⁻³). In the spirit of

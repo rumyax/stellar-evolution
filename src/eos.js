@@ -1,5 +1,5 @@
 import { a, amu, k } from './constants.js';
-import { electrons } from './electrons.js';
+import { electrons, exchange } from './electrons.js';
 
 // Equations of state for a metal fraction Z: P and the internal energy u as functions of ρ, T and the mass fractions of hydrogen X,
 // and of the carbon C and oxygen O made by burning helium (helium the rest), with the thermodynamic derivatives:
@@ -40,7 +40,7 @@ export const idealGas = Z => equation((rho, T, X, C = 0, O = 0) => {
 // matter beside those of hydrogen where it is cool, and where carbon and oxygen are made everything is ionized), plus radiation.
 // The ionization balance treats the electrons as classical, as they are wherever ionization is partial; their pressure and energy
 // come from electrons.js, at any degeneracy. Ionization stores energy, 13.6 eV per H⁺, 24.6 and 79.0 eV per He⁺ and He⁺⁺, which
-// lowers ∇ad in the ionization zones and drives convection there. Two effects of a dense plasma:
+// lowers ∇ad in the ionization zones and drives convection there. Three effects of a dense plasma:
 // - pressure ionization: a bound state needs room of its own size among the other particles, so its weight in the Saha
 //   equation carries the occupation probability w = exp(−4πr³n/3) (Hummer & Mihalas 1988), r the radius of the atom or ion
 //   and n all particles; without it Saha would leave a fifth of the hydrogen in the center of the Sun neutral. The excluded
@@ -52,6 +52,8 @@ export const idealGas = Z => equation((rho, T, X, C = 0, O = 0) => {
 //   a dense plasma (a red giant's core, Γ ~ 1) holds its ions apart more stiffly than that, so the free energy per ion follows
 //   the fit of Chabrier & Potekhin (1998) to the one-component plasma, Debye–Hückel at small Γ, −0.907Γ at large:
 //   f(Γ) = A₁[√(Γ(A₂+Γ)) − A₂ ln(√(Γ/A₂) + √(1+Γ/A₂))] + 2A₃[√Γ − arctan √Γ], and as Γ ∝ n^(1/3)/T, P = nkTΓf′/3, u = nkTΓf′.
+// - the exchange energy of the free electrons, those of like spin keeping apart (−0.3% of P in the center of the Sun): `exchange`
+//   in electrons.js.
 const bohr = 0.529177e-8, radii = [bohr, 0.6 * bohr, bohr / 2]; // H, He, He⁺
 const A1 = -0.907, A2 = 0.62954, A3 = -Math.sqrt(3) / 2 - A1 / Math.sqrt(A2);
 const couplingSlope = G => A1 * Math.sqrt(G / (A2 + G)) + A3 * Math.sqrt(G) / (1 + G); // f′(Γ), and f″(Γ)
@@ -84,12 +86,12 @@ export const sahaGas = Z => {
             if (next === lo || next === hi) break;
             x = next;
         }
-        const free = electrons(ne, T), ions = nH + nHe + rho * (nuC + nuO + nuZ), bare = nH * xH + nHe * (y1 + 4 * y2) + rho * (36 * nuC + 64 * nuO + 64 * nuZ);
+        const free = electrons(ne, T), apart = exchange(ne, T), ions = nH + nHe + rho * (nuC + nuO + nuZ), bare = nH * xH + nHe * (y1 + 4 * y2) + rho * (36 * nuC + 64 * nuO + 64 * nuZ);
         const charges = free.theta * ne + bare; // Σ z² n, metals as oxygen
         const debye = Math.sqrt(kT / (4 * Math.PI * e2 * charges)), coupling = (Math.sqrt(3) / (12 * Math.PI * ions * debye ** 3)) ** (2 / 3), slope = couplingSlope(coupling);
         const coulomb = -ions * kT * coupling * slope / 3; // the pressure taken away, P = nkTΓf′/3 with f′ < 0
         const rad = a * T ** 4, excluded = kT * (nH * (1 - xH) * crowdH + nHe * (y0 * crowdHe + y1 * crowdHe1));
-        const ionization = nH * xH * chiH + nHe * (y1 * chiHe1 + y2 * (chiHe1 + chiHe2)), gas = ions * kT + free.P + excluded - coulomb, P = gas + rad / 3;
+        const ionization = nH * xH * chiH + nHe * (y1 * chiHe1 + y2 * (chiHe1 + chiHe2)), gas = ions * kT + free.P + apart.P + excluded - coulomb, P = gas + rad / 3;
         // The derivatives by ln ρ (t = 0) and by ln T (t = 1): each Saha ratio moves by its ds, the balance of the electrons by df at a
         // fixed x and so x by dx = −df / (df/dx), the shares after both, and every term of P and of the energy per volume after them
         let chiRho = 0, chiT = 0, cV = 0;
@@ -100,14 +102,14 @@ export const sahaGas = Z => {
             const dCharges = (free.thetaN * dx + free.thetaT * t + free.theta * dx) * ne + r * bare + nH * dH + nHe * (dy1 + 4 * dy2);
             const dCoulomb = coulomb * (1 + (dCharges / charges - 2 / 3 * r - t) * (1 + coupling * couplingCurve(coupling) / slope));
             const dExcluded = excluded * (2 * r + t) + kT * (-nH * dH * crowdH + nHe * (-(dy1 + dy2) * crowdHe + dy1 * crowdHe1));
-            const dP = ions * kT + free.P * (free.PN * dx + free.PT * t) + dExcluded - dCoulomb + 4 / 3 * rad * t;
+            const dP = ions * kT + free.P * (free.PN * dx + free.PT * t) + apart.PN * dx + apart.PT * t + dExcluded - dCoulomb + 4 / 3 * rad * t;
             if (t) {
-                const dU = 1.5 * ions * kT + free.U * (free.UN * dx + free.UT) + nH * dH * chiH + nHe * (dy1 * chiHe1 + dy2 * (chiHe1 + chiHe2)) - 3 * dCoulomb + 4 * rad;
+                const dU = 1.5 * ions * kT + free.U * (free.UN * dx + free.UT) + apart.UN * dx + apart.UT + nH * dH * chiH + nHe * (dy1 * chiHe1 + dy2 * (chiHe1 + chiHe2)) - 3 * dCoulomb + 4 * rad;
                 chiT = dP / P, cV = dU / (rho * T);
             } else chiRho = dP / P;
         }
         return {
-            P, u: (1.5 * ions * kT + free.U + ionization - 3 * coulomb + rad) / rho, beta: gas / P,
+            P, u: (1.5 * ions * kT + free.U + apart.U + ionization - 3 * coulomb + rad) / rho, beta: gas / P,
             mu: rho / (amu * (ions + ne)), ionized: xH, heliumPlus: y1, heliumPlusPlus: y2, ne, eta: free.eta, theta: free.theta, ions, chiRho, chiT, cV
         };
     });

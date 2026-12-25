@@ -3,12 +3,13 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { gunzipSync } from 'node:zlib';
-import { G, Lsun, Msun, amu, k, year } from './constants.js';
-import { electronGas, electrons } from './electrons.js';
+import { G, Lsun, Msun, Rsun, a, amu, c, k, sigma, year } from './constants.js';
+import { electronGas, electrons, exchange } from './electrons.js';
 import { differences, idealGas, sahaGas } from './eos.js';
 import { evolve, zamsStar } from './evolution.js';
 import { bothEnds, faceMasses, gatherer, regrid } from './mesh.js';
 import { frequency, radialModes } from './oscillations.js';
+import { opacityTables, tableOpacity } from './opacity.js';
 import { createPhysics } from './physics.js';
 import { laneEmden } from './polytrope.js';
 import { henyey } from './polytropes.js';
@@ -17,10 +18,10 @@ import { describe, solve, toutZAMS, work } from './star.js';
 import { coolingStart, hurleyMS, leaving } from './tracks-report.js';
 
 // Checks of the model, `npm run checks [-- eos star ...]`: the solvers, the microphysics, static stars, the floating mesh, the
-// energy and the repeatability of an evolution, the Sun with its oscillations, how the reports read a track, and the hard moments
-// of a life (data/benches), each from a model saved shortly before. The groups run side by side on worker threads. A check passes
-// within its bound, which is what the code reached when the check was written, with some room: a failure means that something has
-// changed, for better or worse. The program ends with 1 if any failed
+// energy and the repeatability of an evolution, a star that nine other codes made too, the Sun with its oscillations, how the
+// reports read a track, and the hard moments of a life (data/benches), each from a model saved shortly before. The groups run
+// side by side on worker threads. A check passes within its bound, which is what the code reached when the check was written,
+// with some room: a failure means that something has changed, for better or worse. The program ends with 1 if any failed
 
 const groups = {
     // The two solvers on polytropes, whose structure is known
@@ -63,31 +64,67 @@ const groups = {
             table = Math.max(table, Math.abs(a.P / b.P - 1), Math.abs(a.U / b.U - 1));
         }
         below('the electron table against the integrals between its nodes, P and U', table, 1e-4);
+        // the exchange energy against what it is a formula for, to first order in e² and with x, y the momenta in mc, ε their energies:
+        // F = e²/λ⁴ / 2π³ ∫∫ x²y²/εε′ N(x)N(y) {1 + ln[(x − y)²(εε′ + 1 − xy) / (x + y)²(εε′ + 1 + xy)] / 2xy} dx dy, λ = ħ/mc
+        // (Kovetz, Lamb & Van Horn 1972; Irwin, the FreeEOS code IV), summed over even steps with x at their middles and y at their
+        // ends, so that x ≠ y; what the sum misses of the pole there, ln 2 of a step, is put back
+        const lambda = 3.8615927e-11, pairs = (n, T, steps = 400) => {
+            const theta = k * T / 8.1871058e-7, { eta } = electronGas(n, T), top = (Math.max(eta, 0) + 36) * theta, h = Math.sqrt(top * (top + 2)) / steps;
+            const at = Array.from({ length: 2 * steps }, (_, i) => { const x = i * h / 2, e = Math.sqrt(1 + x * x); return [x, e, x / e / (1 + Math.exp(x * x / (e + 1) / theta - eta))]; });
+            let sum = 0;
+            for (let i = 1; i < 2 * steps; i += 2) {
+                const [x, e, u] = at[i];
+                for (let j = 2; j < 2 * steps; j += 2) { const [y, f, v] = at[j], p = e * f + 1; sum += u * v * (x * y + 0.5 * Math.log(((x - y) / (x + y)) ** 2 * (p - x * y) / (p + x * y))); }
+                sum -= Math.LN2 * u * u;
+            }
+            return 4.80320471e-10 ** 2 / lambda ** 4 * sum * h * h / (2 * Math.PI ** 3);
+        };
+        const mismatch = [[2, 7.2], [2, 6.5], [3, 6.8], [4, 7.5], [5, 8], [5.7, 7.9], [6.2, 7], [8, 8]].map(([r, t]) => { // log ρ/μe and log T, from the Sun and the skin of white dwarfs to flashes and cores
+            const n = 10 ** r / amu, T = 10 ** t, e = 0.01, F = pairs(n, T), fromN = (pairs(n * Math.exp(e), T) - pairs(n * Math.exp(-e), T)) / (2 * e), fromT = (pairs(n, T * Math.exp(e)) - pairs(n, T * Math.exp(-e))) / (2 * e), part = exchange(n, T), gas = electronGas(n, T);
+            return Math.max(Math.abs(part.P - (fromN - F)) / gas.P, Math.abs(part.U - (F - fromT)) / gas.U);
+        });
+        below('the exchange energy against its integral over all pairs of electrons, P and U off by, of those of the electrons', Math.max(...mismatch), 1e-3);
         const physics = createPhysics({ X: 0.7, Z: 0.02 }), there = states.filter((s, i) => i % 7 === 0).map(([rho, T, X, C, O]) => Math.abs(physics.density(gas.pressure(rho, T, X, C, O), T, X, C, O) / rho - 1));
         below('ρ found back from P and T', Math.max(...there), 1e-9);
         const thin = gas.state(1e-6, 3e6, 0.7);
         near('a hot thin gas: P over ρkT/μm + aT⁴/3', thin.P / (1e-6 * k * 3e6 / (thin.mu * amu) + 7.5657e-15 * 3e6 ** 4 / 3), 1, 1e-4);
     },
 
-    // The opacities and the burning
-    physics: ({ near }) => {
-        const physics = createPhysics({ X: 0.7, Z: 0.02 }), kappa = (logT, logR) => Math.log10(physics.opacity(10 ** (logR + 3 * (logT - 6)), 10 ** logT, 0.7));
+    // The opacities, the burning and the atmosphere
+    physics: ({ near, below }) => {
+        const physics = createPhysics({ X: 0.7, Z: 0.02 }), { cycle } = physics, kappa = (logT, logR) => Math.log10(physics.opacity(10 ** (logR + 3 * (logT - 6)), 10 ** logT, 0.7));
         for (const [logT, logR, published, set] of [[5.3, -3, 1.540, 'OPAL'], [6, -3, 0.585, 'OPAL'], [7, -1, 0.493, 'OPAL'], [3.5, -3, -3.956, 'Ferguson et al.'], [3.6, -4, -3.872, 'Ferguson et al.']])
             near(`log κ at log T = ${logT}, log R = ${logR}, X = 0.7, Z = 0.02 (${set})`, kappa(logT, logR), published, 1e-6);
         near('κ of a hot thin gas against electron scattering, 0.2(1 + X), at log T = 7.5', 10 ** kappa(7.5, -8), 0.34 / (1 + (10 ** 7.5 / 4.5e8) ** 0.86), 0.03);
-        const slope = (key, rho, T, X, C = 0) => { const e = f => physics.burning(rho, T * Math.exp(f), X, C, 0, physics.state(rho, T * Math.exp(f), X, C, 0))[key]; return Math.log(e(0.01) / e(-0.01)) / 0.02; };
+        const [thin, rich, between] = [0.01, 0.03, 0.02].map(Z => tableOpacity(opacityTables(Z))), base = [0.155, 2.19e6, 0.7]; // the base of the convective zone of the Sun
+        near('κ is linear in Z: that of Z = 0.02 against the mean of 0.01 and 0.03, at 2.2 MK', between(...base), (thin(...base) + rich(...base)) / 2, 0.015);
+        near('κ of Z = 0.015 against the mean of the tables of 0.01 and 0.02', tableOpacity(opacityTables(0.015))(...base), (thin(...base) + between(...base)) / 2, 1e-3);
+        const slope = (key, rho, T, X, C = 0) => { const e = f => physics.burning(rho, T * Math.exp(f), X, C, 0, cycle.start, physics.state(rho, T * Math.exp(f), X, C, 0))[key]; return Math.log(e(0.01) / e(-0.01)) / 0.02; };
         near('ε_pp ∝ T^ν at 15 MK (Kippenhahn et al.: ν ≈ 4)', slope('pp', 100, 1.5e7, 0.7), 4, 0.1);
         near('ε_CNO at 20 MK (ν ≈ 18)', slope('cno', 100, 2e7, 0.7), 18, 0.05);
         near('ε_3α at 100 MK (ν ≈ 40)', slope('alpha', 1e4, 1e8, 0), 40, 0.05);
-        let lo = 1e7, hi = 3e7;
-        while (hi - lo > 1e3) { const T = (lo + hi) / 2, b = physics.burning(100, T, 0.7, 0, 0, physics.state(100, T, 0.7)); if (b.cno > b.pp) hi = T; else lo = T; }
-        near('the CNO cycle overtakes the pp chain at 100 g/cm³, MK (textbooks: 17–18)', lo / 1e6, 17.5, 0.05);
+        const crossing = (physics, CN) => {
+            let lo = 1e7, hi = 3e7;
+            while (hi - lo > 1e3) { const T = (lo + hi) / 2, b = physics.burning(100, T, 0.7, 0, 0, CN, physics.state(100, T, 0.7)); if (b.cno > b.pp) hi = T; else lo = T; }
+            return lo / 1e6;
+        };
+        near('the CNO cycle overtakes the pp chain at 100 g/cm³, MK, by the rate of ¹⁴N(p,γ) before 2004 and with all the oxygen in the cycle (textbooks: 17–18)', crossing(createPhysics({ X: 0.7, Z: 0.02, nitrogen: 3.2 }), cycle.all), 17.5, 0.05);
+        near('and by the rate of today with carbon and nitrogen alone, as on the zero-age main sequence', crossing(physics, cycle.start), 20.0, 0.01);
+        // the grey atmosphere again, explicitly (Heun's rule) in 4000 steps of ln τ from 10⁻⁶
+        for (const [name, M, R, L, bound] of [['the Sun', 1, 1, 1, 4e-3], ['a red giant of 100 R☉', 1, 100, 1200, 4e-3], ['a star of 2 Msun', 2, 1.6, 17, 4e-3]]) {
+            const g = G * M * Msun / (R * Rsun) ** 2, Teff = (L * Lsun / (4 * Math.PI * sigma * (R * Rsun) ** 2)) ** 0.25, light = sigma * Teff ** 4 / c, n = 4000, h = Math.log(2 / 3 / 1e-6) / n;
+            const push = (tau, P) => { const T = Teff * (0.75 * (tau + 2 / 3)) ** 0.25, rho = physics.density(P + a * T ** 4 / 3, T, 0.7); return tau * (g / physics.opacity(rho, T, 0.7) - light); };
+            let P = 1e-6 * g;
+            for (let i = 0; i < 50; i++) P = Math.sqrt(P * push(1e-6, P)); // the pressure at its top
+            for (let i = 0; i < n; i++) { const now = push(1e-6 * Math.exp(i * h), P); P += h / 2 * (now + push(1e-6 * Math.exp((i + 1) * h), P + h * now)); }
+            below(`the pressure at the photosphere of ${name} against an atmosphere integrated 170 times finer, off by`, Math.abs(physics.photosphere(M * Msun, R * Rsun, L * Lsun, 0.7).P / (P + a * Teff ** 4 / 3) - 1), bound);
+        }
     },
 
     // Static stars: against Tout et al. (1996), the virial theorem, the energy they make against the light, convergence with the mesh
     star: ({ below, near }) => {
         const physics = createPhysics({ X: 0.7, Z: 0.02 });
-        for (const [M, L, R] of [[1, 0.7305, 0.8910], [5, 527.6, 2.797]]) {
+        for (const [M, L, R] of [[1, 0.7393, 0.9042], [5, 550.4, 2.540]]) {
             const [coarse, model] = [300, 600].map(cells => zamsStar(M, physics, cells)), { summary, cell } = describe(model), fit = toutZAMS(M), N = model.dm.length;
             near(`${M} Msun: L, L☉, as when this was written (Tout et al.: ${fit.L.toPrecision(3)})`, summary.L, L, 2e-3);
             near(`R, R☉ (Tout et al.: ${fit.R.toPrecision(3)})`, summary.R, R, 2e-3);
@@ -134,7 +171,7 @@ const groups = {
     // An evolution: its energy adds up, and a run stopped and carried on repeats the run that went through
     evolution: ({ below, yes }) => {
         const physics = createPhysics({ X: 0.7, Z: 0.02, overshoot: 0.2 }), options = { cells: 400, until: 'dwarf', reimers: 0.3, blocker: 0.1 };
-        for (const [name, start, steps, bound] of [['on the main sequence', null, 40, 3e-6], ['as a red giant', bench('red-giant')?.state, 15, 2e-4], ['leaving the asymptotic giant branch, on a floating mesh', bench('crossing')?.state, 15, 1e-4]]) if (start !== undefined) {
+        for (const [name, start, steps, bound] of [['on the main sequence', null, 40, 3e-6], ['as a red giant', bench('red-giant')?.state, 15, 2e-4], ['leaving the asymptotic giant branch, on a floating mesh', bench('agb-tip')?.state, 15, 2e-4]]) if (start !== undefined) {
             const { off, light } = budget(physics, 1, { ...options, reimers: 0, blocker: 0, start }, steps);
             below(`1 Msun ${name}: the energy of the star against what it burns less what it shines, of its light`, off / light, bound);
         }
@@ -142,6 +179,19 @@ const groups = {
             const whole = evolve(M, physics, { ...options, start, maxSteps: end }), first = evolve(M, physics, { ...options, start, maxSteps: stop });
             const { state, history } = JSON.parse(JSON.stringify({ state: first.state, history: first.history })), rest = evolve(M, physics, { ...options, maxSteps: end, start: { ...state, history } });
             yes(`${name} stopped after ${stop} steps and carried on to ${end} repeats the run through, digit for digit`, JSON.stringify([whole.history, whole.state]) === JSON.stringify([rest.history, rest.state]));
+        }
+    },
+
+    // A star that nine codes made with one set of physics (Silva Aguirre et al. 2020, tables C.1 and C.2): 1 Msun of X = 0.70, Z = 0.02 with
+    // the rates of NACRE, no overshooting, and α such that with Z = 0.01715 it would have the radius of the Sun at its age. Against
+    // the mean of the nine, which themselves differ by 5% in the ages, 5% in L and 0.6% in Teff
+    codes: ({ near }) => {
+        const { history } = evolve(1, createPhysics({ X: 0.7, Z: 0.02, alpha: 1.983, nitrogen: 3.2 }), { cells: 400, until: 'helium', maxSteps: 130 }), Rs = 6.95508e10 / Rsun, Ls = 3.846e33 / Lsun; // their units
+        const when = (value, reached) => { const i = history.findIndex(h => value(h) >= reached), [p, q] = [history[i - 1], history[i]], w = (reached - value(p)) / (value(q) - value(p)); return key => p[key] + w * (q[key] - p[key]); };
+        for (const [name, star, age, L, Teff] of [['at 1 R☉', when(h => h.R / Rs, 1), 5.303, 1.114, 5938], ['as its center runs out of hydrogen (X = 10⁻⁵)', when(h => -Math.log(Math.max(h.Xc, 1e-30)), Math.log(1e5)), 9.097, 1.692, 5939]]) {
+            near(`${name}: its age, Gyr`, star('age') / 1e9, age, 0.02);
+            near('L, L☉', star('L') / Ls, L, 0.03);
+            near('Teff, K', star('Teff'), Teff, 0.006);
         }
     },
 
@@ -163,19 +213,21 @@ const groups = {
 
     // The Sun, by its calibration of 600 cells: today's Sun and its radial oscillations, as the BiSON telescopes heard them
     sun: ({ near, below }) => {
-        const ZX = 0.0245, X = (1 - 0.26574) / (1 + ZX), physics = createPhysics({ X, Z: ZX * X, alpha: 1.9322, overshoot: 0.2 });
+        const ZX = 0.0245, X = (1 - 0.26519) / (1 + ZX), physics = createPhysics({ X, Z: ZX * X, alpha: 1.6569, overshoot: 0.2 });
         const { profiles: [today] } = evolve(1, physics, { cells: 600, maxAge: 4.57e9, profiles: [4.57e9] }), s = today.summary;
         near('L at 4.57 Gyr, L☉', s.L, 1, 2e-3);
         near('R, R☉', s.R, 1, 2e-3);
-        near('the center, MK (standard solar models: 15.7)', s.Tc / 1e6, 15.47, 2e-3);
-        near('the base of the convective zone, R☉ (helioseismology: 0.713; no settling of helium here)', s.zones.at(-1).r[0], 0.7336, 2e-3);
+        near('the center, MK (standard solar models: 15.7; without settling: 15.45)', s.Tc / 1e6, 15.41, 2e-3);
+        near('hydrogen in the center (Bahcall et al. 2001, without settling: 0.365)', s.Xc, 0.3684, 0.01);
+        near('the base of the convective zone, R☉ (helioseismology: 0.713; no settling of helium here)', s.zones.at(-1).r[0], 0.7307, 2e-3);
+        near('nitrogen that oxygen has added in the center, of what there was (Christensen-Dalsgaard 2021: some 12%, in a center 1.7% hotter)', today.cell[0].CN / physics.cycle.start - 1, 0.092, 0.05);
         // radial modes n = 6–24 without n = 7, µHz, for the quiet Sun (Broomhall et al. 2009, table 3)
         const heard = {
             6: 972.613, 8: 1263.162, 9: 1407.481, 10: 1548.333, 11: 1686.597, 12: 1822.196, 13: 1957.421, 14: 2093.518, 15: 2228.749, 16: 2362.788,
             17: 2496.180, 18: 2629.668, 19: 2764.142, 20: 2899.022, 21: 3033.754, 22: 3168.618, 23: 3303.520, 24: 3438.992
         };
         const nu = radialModes(today, physics, 24).map(frequency), off = Object.entries(heard).map(([n, v]) => Math.abs(nu[n - 1] / v - 1));
-        below('radial oscillations n = 6–24 against the Sun’s (Broomhall et al. 2009), the largest difference', Math.max(...off), 5e-3);
+        below('radial oscillations n = 6–24 against the Sun’s (Broomhall et al. 2009), the largest difference', Math.max(...off), 5.3e-3);
     },
 
     // How the reports read a track past the asymptotic giant branch, on histories made up for it

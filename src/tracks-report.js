@@ -239,11 +239,11 @@ const niceTicks = max => {
 
 // the page (report.html) and the isochrones (isochrones.json) of a run from its files, ended or under way; returns its tracks
 export const writeReport = dir => {
-    const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')), { X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 2, overshoot = 0 } = config;
+    const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')), { X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 1.66, overshoot = 0, nitrogen } = config;
     const { isochrones: ages = [1e7, 1e8, 1e9, 4.57e9, 1e10], kippenhahn = [1, 1.5, 5, 20], until = 'helium' } = config.tracks ?? {}, tracks = readTracks(dir);
     if (!tracks.some(t => !t.error)) return console.log(`${dir}: no star has written its history yet`), tracks;
     writeFileSync(join(dir, 'isochrones.json'), JSON.stringify(ages.map(age => ({ age, stars: isochrone(tracks.filter(t => !t.error), age) })), null, 1));
-    writeFileSync(join(dir, 'report.html'), tracksReport({ settings: { X, Z, eos, opacity, convection, alpha, overshoot }, wind: config.wind ?? {}, tracks, ages, kippenhahn, until }));
+    writeFileSync(join(dir, 'report.html'), tracksReport({ settings: { X, Z, eos, opacity, convection, alpha, overshoot, nitrogen }, wind: config.wind ?? {}, tracks, ages, kippenhahn, until }));
     return tracks;
 };
 

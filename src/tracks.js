@@ -15,7 +15,7 @@ import { ageText, hurleyMS, writeReport } from './tracks-report.js';
 
 const { values: flags, positionals } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['resume', 'max-steps', 'max-hours', 'threads'].map(name => [name, { type: 'string' }])) });
 const config = JSON.parse(readFileSync(flags.resume ? join(flags.resume, 'config.json') : positionals[0] ?? 'config.json', 'utf8'));
-const { X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 2, overshoot = 0, runsPath = './runs/' } = config;
+const { X = 0.7, Z = 0.02, eos = 'saha', opacity = 'tables', convection = 'mlt', alpha = 1.66, overshoot = 0, nitrogen, runsPath = './runs/' } = config;
 const { reimers = 0, blocker = 0 } = config.wind ?? {}, { masses = [0.6, 0.8, 1, 1.5, 2, 3, 5, 10, 20, 30], cells = 600, maxAge = 2e10, until = 'helium', profiles = [] } = config.tracks ?? {};
 const threads = +(flags.threads ?? config.tracks?.threads ?? availableParallelism());
 const maxSteps = +(flags['max-steps'] ?? config.tracks?.maxSteps ?? 50000), maxHours = +(flags['max-hours'] ?? config.tracks?.maxHours ?? Infinity);
@@ -30,7 +30,7 @@ const ended = M => {
 };
 const left = masses.filter(M => !ended(M)), started = performance.now();
 console.log(`${left.length}${flags.resume ? ` of ${masses.length}` : ''} tracks, X = ${X}, Z = ${Z}, ${cells} cells, ${threads} threads → ${dir}`);
-const physics = { X, Z, eos, opacity, convection, alpha, overshoot }, options = { cells, maxAge, maxSteps, maxHours, until, reimers, blocker, profiles };
+const physics = { X, Z, eos, opacity, convection, alpha, overshoot, nitrogen }, options = { cells, maxAge, maxSteps, maxHours, until, reimers, blocker, profiles };
 await runAll(left.map(M => ({ M, physics, options, save: { dir, name: `-${M}` } })), threads, ({ M, reason, error, steps, seconds, last }, done, total) => {
     const end = error ? `failed, ${error}`
         : `${reason} at ${ageText(last.age)}, ${steps} steps, L ${last.L.toPrecision(3)}, M ${last.M.toFixed(3)} Msun, helium core ${(last.heliumCore * last.M).toFixed(3)} Msun`;

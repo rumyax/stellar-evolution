@@ -3,7 +3,8 @@
 ## Open problems
 
 Problem 0, how stars above ~1.5 Msun leave the tip of the AGB and cross to the hot side, is solved by a mesh that floats above the
-burning shells (see [numerics.md](numerics.md)). The others keep their numbers.
+burning shells, and problem 2, why 0.9 Msun failed at the peak of its helium flash, by layers that give off their heat no faster
+than they could move (both in [numerics.md](numerics.md)). The others keep their numbers.
 
 ### 0b. Keeping luminous envelopes from inflating (an option to try later)
 
@@ -16,23 +17,21 @@ super-Eddington layer (Shaviv 1998, Owocki et al. 2004); a reduced superadiabati
 MLT++ has it in full; or, at the root, hydrodynamics, letting the layer expand into an outflow. Gräfener et al. (2012) discuss
 such inflated envelopes in Wolf–Rayet stars. It would change the radii, and through them the winds, of the brightest giants.
 
-### 1. Stars held up by radiation
+### 1. Stars that hardly hold their envelopes
 
-With the mesh floating and no digits lost ([numerics.md](numerics.md)), 3–5 Msun go through all their thermal pulses and the
-superwind. What is left are places where radiation all but carries the star and a static model has no answer. 4 and 5 Msun end as
-hot nuclei of 138 000 and 151 000 K, where the photosphere comes into the opacity bump of iron; an atmosphere extended by the
-wind, as the outer boundary, is where to look. After its last pulse 5 Msun swings with 0.03 Msun of envelope left, which the model
-steps over. 7 Msun crawls at 0.14 Msun of envelope for want of digits (problem 4); in a trial that got past this it flares at 0.10
-Msun, L doubling within days, faster than the star could fall. Of the supergiants, 10 and 15 Msun reach carbon ignition, but
-heavier ones have not been tried: earlier 15 Msun failed on its way across at 5400 K, where Newton cycled in the hydrogen
-ionization zone.
-
-### 2. The flash of 0.9 Msun
-
-Fails at the peak of the flash, in the outermost blocks: the surface L jumps by 15% within a step of hours, which is not
-physical. Holding the whole mesh while L_He > L does not help (stage 5, see [numerics.md](numerics.md)). The hydrostatic
-envelope answers the expanding core at once, while a real envelope of 200 R☉ takes about a year to; that, or the outer
-boundary, is where to look. It flashes at 17.9 Gyr, past the age of the Universe.
+With the mesh floating and no digits lost ([numerics.md](numerics.md)) stars go through their thermal pulses and the superwind.
+What is left are places where a static model has no answer, or hardly one:
+- of 2–5 Msun two or three stop in the bright decades after a pulse, with 0.06–0.64 Msun of envelope (2 and 5 Msun in the last
+  run, 2.5, 3 and 4 Msun in the one before), where the square of the frequency of their fundamental mode, σ², falls through
+  zero: hydrogen recombining takes the stiffness from the envelope. What it does then, hydrodynamics would have to tell. To go
+  on without it: strip the envelope at σ² = 0 (`oscillations.js` gives it in a few milliseconds) and follow the nucleus, as the
+  core is settled by then
+- 4 and 5 Msun, once they get past it, end as hot nuclei of 136 000–141 000 K, where the photosphere comes into the opacity bump
+  of iron; an atmosphere extended by the wind, as the outer boundary, is where to look
+- 7 Msun crawls at 0.5 Msun of envelope for want of digits (problem 4); in a trial that got past this it flared at 0.10 Msun, L
+  doubling within days, faster than the star could fall
+- of the supergiants, 10 and 15 Msun reach carbon ignition, but heavier ones have not been tried: earlier 15 Msun failed on its
+  way across at 5400 K, where Newton cycled in the hydrogen ionization zone
 
 ### 3. A late flash that takes in hydrogen
 
@@ -48,8 +47,8 @@ Where radiation holds up nearly all of an envelope, Newton's iterations converge
 corrections of the places of the floating faces jitter at 10⁻⁸–2·10⁻⁷, above the tolerance of 10⁻⁸, until one falls below it by
 chance or the step fails at the 30th round. Most steps of 7 Msun near its end were of this kind, one in eight failed, and it
 crawled. To mend it: accept a correction below 3·10⁻⁷ that no longer falls. Tried on 7 Msun at 0.14 Msun of envelope, this gave
-4.3 years of the star a minute instead of 0.24. 1.2–5 Msun have a few such steps as well, so their runs would change in the last
-digits, and the reference runs have to be made again with it.
+4.3 years of the star a minute instead of 0.24 (before 2026-12-24, when its giants were smaller). 1.2–5 Msun have a few such
+steps as well, so their runs would change in the last digits, and the reference runs have to be made again with it.
 
 ### 5. The heat to second order in the step
 
@@ -77,8 +76,11 @@ share of the light stars has a last flash.
 - Hot bottom burning of 4–7 Msun on the AGB: the burning is local and convective mixing instantaneous, so it may already be there
   now that those envelopes converge (the base of the convective envelope of 5 Msun is at 35 MK with 2 Msun of it left); worth
   looking into.
-- The Sun: helium and metal settling (the base of the convective zone 0.734 against 0.713), ³He out of equilibrium in the outer
+- The Sun: helium and metal settling (the base of the convective zone 0.731 against 0.713), ³He out of equilibrium in the outer
   core.
+- What the literature measures otherwise ([references.md](references.md)): ¹²C(α,γ)¹⁶O, here 1.2–1.3 times the rate adopted now, by
+  the table of deBoer et al. (2017); the wind on the red giant branch, two to four times what the oscillations of giants with the
+  metals of the Sun tell, η near 0.1 instead of 0.3.
 - Red dwarfs: molecular hydrogen in the equation of state, model atmospheres as the outer boundary, opacities beyond log R = 1.
 - Speed: a step takes 0.2–0.5 s, two solves of 3–6 Newton iterations of 13 calls of the equations each. Derivatives of the
   opacity, the burning and the convection by formulas would spare 12 of the 13; the 12 spread over threads would speed up a star
