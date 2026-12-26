@@ -22,9 +22,10 @@ loses mass.*
 
 **Status:** work in progress; results are not peer-reviewed. Stages 0–5 below are done. The Sun and stars of 0.9–5 Msun are
 followed from the main sequence to white dwarfs of 10⁻³ L☉ (2 and 2.5 Msun, which lose the hydrogen of their surfaces on the
-way, to 2·10⁻³), heavier ones to where carbon would ignite. 5 Msun comes to a point from which no envelope in balance leads on,
-and throws the last 1.8 Msun of it off by a rule of the model. Every known limit, what it costs the model and what lifting it
-would take, and where the model disagrees with others and why: [docs/limits.md](docs/limits.md).
+way, to 2·10⁻³), heavier ones to where carbon would ignite. The computation of 5 Msun gets stuck after one of its last thermal
+pulses, by a fault of the mesh, and the star throws the last 1.8 Msun of its envelope off by a rule of the model. Every known
+limit, what it costs the model and what lifting it would take, and where the model disagrees with others and why:
+[docs/limits.md](docs/limits.md).
 
 **Running it:** Node 22.2 or newer and nothing to install (no dependencies). `npm run checks` tests the model in under four
 minutes; each stage below ends with its settings and outputs, and [docs/running.md](docs/running.md) says how long the runs take
@@ -387,9 +388,10 @@ model of that thin envelope does not converge (see below), and the core is the w
 ***What is missing:*** the last tenth of the envelope at the tip of the asymptotic giant branch: its base then runs on radiation
 pressure (β ≈ 0.3) at the iron opacity bump, Newton's corrections of the density there hit their limit, and the steps fall to
 days, while the superwind needs thousands of years (stage 5 got through it). Then: the star crossing to the hot side as a
-planetary nebula nucleus, and the white dwarf cooling. Also the third dredge-up, which brings carbon up from the pulses into the
-envelope (carbon stars) and needs mixing beyond the edges of their convective zones, and the hot bottom burning of the heavier
-of these stars.
+planetary nebula nucleus, and the white dwarf cooling. Also a third dredge-up, which brings carbon up from the pulses into the
+envelope, deep enough to make carbon stars: that needs mixing beyond the edges of the convective zones. And hot bottom burning,
+hydrogen that burns at the foot of the envelope of the heavier of these stars: the superwind takes the envelope before its foot
+gets hot ([docs/limits.md](docs/limits.md)).
 
 ***`config.json`*** for stage 4:
 - `wind.reimers`, `wind.blocker` — the efficiencies η of the winds (default: 0, no wind; 0.1 each in `config.json`)
@@ -454,9 +456,10 @@ once its white dwarf is fainter than 10⁻³ L☉.
 - every 200 steps the state of the run is kept, the model and all the next step hangs on, and a run goes on from it, digit for
   digit (see [docs/running.md](docs/running.md))
 - some of the largest giants, whose envelopes light holds up all but alone, come to a state from which no other in balance leads
-  on: at the opacity peak of iron the gas has next to no weight left to give (Lau et al. 2012). Such a star goes back to the last
-  calm state it kept and throws its envelope off, within three of its falls, if that has the energy to leave: with what its ions
-  give as they recombine, it has
+  on: at the opacity peak of iron the gas has next to no weight left to give (Lau et al. 2012). Such a star goes back to the
+  last calm state it kept and throws its envelope off, within three of its falls, if that has the energy to leave: with what its
+  ions give as they recombine, it has. The code tells such a state by steps that fail again and again, so a fault of the mesh
+  may pass for one, as at 5 Msun below
 - the outer layers of the hottest nuclei are so opaque, by their iron, that the light pushes harder than gravity pulls. A real star
   blows a dense wind from there; here the light holds up 95% of the weight of a layer at the most
 - a shell that settles from the thin envelope onto the burning ones may be squeezed a hundredfold within a step. Its work by the
@@ -507,9 +510,11 @@ hours on a laptop's core with most of them busy.
   top is 70% helium, 25–27% carbon and under 2% oxygen; the stars of type PG 1159 have 30–85, 15–60 and 2–20% (Werner & Herwig
   2006). A flash such as that of 2 Msun burns the hydrogen in real stars, which is beyond this model.
 - 5 Msun gets stuck in the bright decades after its thirteenth pulse, 900 R☉ large at 32 500 L☉ and with 1.6 Msun of its
-  envelope left: no state in balance leads on. It goes back to the quiet before that pulse and throws the envelope off, 1.76
-  Msun in 3.2 years. Its nucleus, of 0.925 Msun, has 3·10⁻⁵ Msun of it left and gets as hot as 366 000 K. How such an envelope
-  leaves is a question for hydrodynamics; the core is settled by then.
+  envelope left. It goes back to the quiet before that pulse and throws the envelope off, 1.76 Msun in 3.2 years. Its nucleus,
+  of 0.925 Msun, has 3·10⁻⁵ Msun of it left and gets as hot as 366 000 K. It was a fault of the mesh that had stopped the star,
+  as was found since. With the mesh mended in a copy of the code the star goes on, and one pulse later, with 1.0 Msun left, its
+  envelope loses its stability ([docs/numerics.md](docs/numerics.md)). How such an envelope leaves is a question for
+  hydrodynamics; the core is settled by then.
 - 4 Msun loses its envelope in its wind, after its eighth pulse, on a core of 0.838 Msun, and crosses to 303 000 K within 220
   years. Its light, 17 500 L☉, could hold up 1.8 times the weight of the outer layers, which have the opacity of iron, and here
   holds 95% of it.

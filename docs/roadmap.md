@@ -23,10 +23,17 @@ such inflated envelopes in Wolf–Rayet stars. It would change the radii, and th
 With the mesh floating and no digits nor heat lost ([numerics.md](numerics.md)) all of 0.9–5 Msun go through their thermal
 pulses and the superwind and come to their white dwarfs. Three places where a static model has no answer are passed by rules,
 and better ones would come from hydrodynamics or from the theory of winds:
-- in the bright decades after a strong pulse a large giant may come to a state from which no other in balance leads on, as 5 Msun
-  did in the last run with 1.6 Msun of envelope left. It throws the envelope off within three falls (`loose` in `evolution.js`).
-  Open: whether all of it goes, how fast, and whether stars that a static model takes through such decades lose theirs there as
-  well. Cui et al. (2026) have 1.5 Msun pulsate ever harder with 0.25 Msun of envelope left
+- in the bright decades after a strong pulse a large giant may come to a state from which no other in balance leads on. It
+  throws the envelope off within three falls (`loose` in `evolution.js`), once its steps fail again and again. With the
+  superwind as it is 5 Msun did so with 1.6 Msun left, but by a fault of the mesh (problem 6). The real limit shows in the
+  oscillations of the model (`oscillations.js`): the square of the frequency of the fundamental mode, σ², falls below zero, and
+  no force brings the envelope back to where it was. So it went with 5 Msun one pulse later, with 1.0 Msun of envelope left,
+  once the mesh was mended in a copy of the code, and with 2.5 Msun in the trial with a fifth of the superwind
+  ([report.md](report.md)), with 0.7 left; that star then crept on in steps of a day. A rule by σ² would tell such envelopes
+  from faults of the numerics, but its limit cannot be zero: in the trial 1.5, 2 and 3 Msun came through such decades with σ²
+  down to −0.12, −0.17 and −0.11 GM/R³, and 3 Msun went on for four thousand years between two pulses at −0.06 to −0.10 without
+  a failed step. Open: whether all of it goes, how fast, and whether stars that a static model takes through such decades lose
+  theirs there as well. Cui et al. (2026) have 1.5 Msun pulsate ever harder with 0.25 Msun of envelope left
 - the light of the hottest nuclei could hold up to 1.8 times the weight of their outer layers, and four times where the surface
   is of helium and carbon (2 and 2.5 Msun), and is let hold 95% of it. An atmosphere extended by the wind, as the outer
   boundary, is where to look
@@ -45,22 +52,39 @@ on their way to the hydrogen-deficient PG1159 and [WC] stars. To follow it: mixi
 theory, as diffusion coupled with the burning within the step (or substeps of the burning), and the CNO cycle limited by the
 β-decays of ¹⁴O and ¹⁵O above ~10⁸ K. The same would follow the proton ingestion at the helium flash of metal-poor stars.
 
+### 6. The mesh and the solver at the foot of a deep dredge-up
+
+Cells beside a step of composition are cut again and again, and what is left of them stops Newton once the envelope eats into
+the core. This stopped 5 Msun with the superwind as it is and, with a fifth of it, 3 and 5 Msun. Another fault, of the solver,
+stopped 5 Msun later, where layers at the foot of its envelope are on the brink of convection. A mending of both has been tried
+on copies of the code, passes all the checks and takes the stars over those pulses; it is to be put in
+([numerics.md](numerics.md)).
+
+### 7. Which superwind
+
+With η = 0.02 in Blöcker's formula instead of 0.1 stars of 2–3 Msun leave white dwarfs as heavy as those of clusters, carbon is
+dredged up, hydrogen burns at the foot of the envelope of 5 Msun, and giants of known mass agree better ([report.md](report.md),
+a trial with a fifth of the superwind). But at periods above 500 days that wind is 3–10 times weaker than measured, and no one η
+fits them all. A law by the pulsation period, fitted to measured rates (Vescovi et al. 2026), would leave 0.617, 0.668 and 0.727
+Msun from 2, 2.5 and 3 Msun, as estimated from the pulses of the trial with the period of small (linear) oscillations. But
+giants pulsate at full amplitude, and then the period stops growing at 390–670 days for 1–3 Msun, however large the star gets
+(Trabucchi et al. 2021). The authors of the law take that period, and their stars of 2–3 Msun lose the last 0.7–1.1 Msun in a
+superwind. By our estimate the wind stays too weak for one: 2–3 Msun would go through two to three times the pulses of the trial
+and leave 0.72–0.80 Msun, 0.06–0.09 more than the white dwarfs of clusters have. Why the two differ is to be found out before
+such a law is taken.
+
 ## Smaller improvements
 
 - The report of tracks is 17 MB: every model of 13 tracks in the HR diagram, and the Kippenhahn diagrams. Thinning the tracks by
   distance in the diagram, as `picture.js` does, would make it light.
-- What the comparison with others leaves open ([limits.md](limits.md)) and a few runs could decide: how much a weaker superwind
-  adds to the masses left, as others take a fifth of the efficiency for the same formula; how long a star needs from the tip of
-  the AGB to 7080 K without its wind; what share of white dwarfs go through a late helium flash when the wind changes by a few
-  percent (a dozen runs).
+- What the comparison with others leaves open ([limits.md](limits.md)) and a few runs could decide: how long a star needs from
+  the tip of the AGB to 7080 K without its wind; what share of white dwarfs go through a late helium flash when the wind changes
+  by a few percent (a dozen runs).
 - The pulsation period of the model itself (`oscillations.js`) for the end of the superwind, instead of a formula that is
   1.2–2.1 times too short where radiation holds up the envelope, and more after the strongest pulses.
 - The heat of the changed composition in ε_grav (up to 0.2% of the light on the AGB).
-- The third dredge-up (carbon brought up by the pulses: carbon stars) needs mixing beyond the edges of the convective zones of
-  the pulses (exponential overshooting) and opacities for C/O > 1 at low T.
-- Hot bottom burning: the foot of the convective envelope of 5 Msun gets to 18 MK, while in most other codes hydrogen burns there
-  from about this mass on, at 50 MK and more ([limits.md](limits.md)). Worth looking into: how it goes with α, and with mixing
-  beyond the edge of the zone.
+- The third dredge-up (carbon brought up by the pulses) comes with a weaker superwind, but not deep enough for carbon stars:
+  that needs mixing beyond the edges of the convective zones (exponential overshooting) and opacities for C/O > 1 at low T.
 - The Sun: helium and metal settling (the base of the convective zone 0.731 against 0.713), ³He out of equilibrium in the outer
   core.
 - The p + p rate, 3% below that of Solar fusion III in the center of the Sun (within 1% of Solar fusion II); the rates of ³He

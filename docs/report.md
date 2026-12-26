@@ -1,12 +1,13 @@
 # Work report
 
-**Status, 2026-12-25.** Stages 0–5 are done; since then the model was held against other codes and errors in its physics were
-mended, every star of 0.9–5 Msun was brought to its white dwarf, and all tracks were run again with rates and winds as measured
-now (After stage 5, below). A star is followed from its zero-age main sequence through the main
-sequence, the red giant branch, the helium flash and its subflashes, core helium burning and the AGB with its thermal pulses and
-winds; past the tip of that branch it crosses to the hot side as the nucleus of a planetary nebula, may go through a very late
-thermal pulse and a born-again loop, and cools as a white dwarf to 10⁻³ L☉. Massive stars stop where carbon would ignite. See
-[roadmap.md](roadmap.md) for what is open.
+**Status, 2026-12-26.** Stages 0–5 are done; since then the model was held against other codes and errors in its physics were
+mended, every star of 0.9–5 Msun was brought to its white dwarf, and all tracks were run again with the reaction rates and the
+wind of the red giants as measured now. A trial with a fifth of the superwind followed, which is not in the settings (After
+stage 5, below). A star is followed from its zero-age main sequence through the main sequence, the red giant branch, the helium
+flash and its subflashes, core helium burning and the AGB with its thermal pulses and winds; past the tip of that branch it
+crosses to the hot side as the nucleus of a planetary nebula, may go through a very late thermal pulse and a born-again loop,
+and cools as a white dwarf to 10⁻³ L☉. Massive stars stop where carbon would ignite. See [roadmap.md](roadmap.md) for what is
+open.
 
 The goal: a star in equilibrium, then its life — the birth from a gas cloud up to ignition, the red giant phase, the envelope
 ejected and the white dwarf left, the collapse of a massive core. The method is quasi-static 1D stellar evolution (after Henyey,
@@ -524,8 +525,9 @@ The tracks (a late flash by the peak of its helium burning):
   half. 2, 3 and 4 Msun still take a third, a sixth and a thirteenth of it, as the superwind goes on at full strength until the
   pulsation quickens
 - 5 Msun is the one star that has to throw its envelope off. In the bright decades after its thirteenth pulse, at 900 R☉ and 32
-  500 L☉ with 1.64 Msun of envelope, its steps were down to hours, and then no state in balance led on. From the quiet before
-  that pulse 1.76 Msun go in 3.2 years
+  500 L☉ with 1.64 Msun of envelope, its steps were down to hours and failed again and again. From the quiet before that pulse
+  1.76 Msun go in 3.2 years. It was taken for an envelope that no static model follows; as was found since, the mesh was at
+  fault, and the real limit comes a pulse later, with 1.0 Msun left ([numerics.md](numerics.md))
 - 4 Msun goes to its end by its wind alone
 - what hydrogen a white dwarf has left sets how long it cools. Over the 21 white dwarfs of 0.534–0.603 Msun of these runs and of
   the three sets before, the time to 10⁻³ L☉ is 761 Myr and 7.3 Myr more for every percent of the light that hydrogen gives
@@ -537,6 +539,82 @@ The tracks (a late flash by the peak of its helium burning):
   25–27% carbon, are far beyond the opacity tables (log R = 2.4–2.9, the tables end at 1), and there both tracks end, at 0.002
   L☉
 - 1.2 and 1.5 Msun live shorter with less overshooting or none, 4.36 and 2.27 Gyr on the main sequence, not 5.33 and 2.65
+
+### After stage 5: a trial with a fifth of the superwind
+
+2026-12-25/26. With the superwind of Blöcker (1995) at η = 0.1, 2–5 Msun leave white dwarfs 7–8% lighter than those of clusters.
+What giants tell, not white dwarfs, speaks for less. With η = 1, as published, the formula ends the branch of two clusters in
+the Magellanic Clouds far below their brightest giants (Kamath et al. 2010); reckoned by their recipe, these ask for some
+0.01–0.02 if nothing is dredged up, and for less if something is. The numbers of bright giants in the Small Cloud ask for
+0.02–0.03 if their dredge-up is shallow and for 0.06–0.07 if it is very deep (Pastorelli et al. 2019), the light of the carbon
+stars of the Galaxy for 0.05–0.08 at 2–3 Msun (Huscher et al. 2025). So 1–5 Msun were run once more, from states before the
+superwind sets in, with η = 0.02, as Ventura et al. (2018) have it for stars rich in oxygen. The rest was as before but for the
+mesh, which was mended on the way in a copy of the code (below). The settings of the repository keep η = 0.1. What to expect had
+been estimated before the run: the trends of the pulses with η = 0.1 were carried on to heavier cores, under the weaker wind.
+
+| M, Msun | left with η = 0.1 | expected with 0.02 | left with 0.02 | clusters (Cummings et al. 2018) | within 40 pc (Cunningham et al. 2024) | strong pulses, 0.1 → 0.02 | brightest between pulses, L☉ |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.558 | – | 0.574 | 0.569 | 0.553 | 2 → 8 | 4000 → 5500 |
+| 1.5 | 0.585 | 0.604 | 0.616 | 0.609 | 0.598 | 8 → 13 | 6100 → 7900 |
+| 2 | 0.598 | 0.633 | 0.639 | 0.649 | 0.642 | 20 → 29 | 7400 → 10 000 |
+| 2.5 | 0.635 | 0.681 | 0.684 | 0.689 | 0.687 | 18 → 30 | 9400 → 12 700 |
+| 3 | 0.694 | 0.743 | 0.745 | 0.745 | 0.741 | 14 → 29 | 12 400 → 15 900 |
+| 4 | 0.838 | 0.864 | 0.863 | 0.899 | 0.832 | 8 → 28 | 19 200 → 23 300 |
+| 5 | 0.925 | 0.955 | 0.950 | 1.006 | 0.906 | 13 → 46 | 25 300 → 31 400 |
+
+Strong pulses are those in which the helium shell gives more than 2·10⁴ L☉, up to where a star throws its envelope off, if it
+does.
+
+- **Stars of 2–3 Msun leave white dwarfs as heavy as those observed**, within 2% of both sets, where with η = 0.1 they were 6–8%
+  too light. Those of 1 and 1.5 Msun are 1% above the clusters, where they were 2–4% below, and 3–4% above the stars within 40
+  pc. 4 and 5 Msun gain 0.025 Msun, less than the observers differ there (0.83–0.94 and 0.91–1.02, from the stars within 40 pc
+  to the clusters of Miller et al. 2025). The estimate was right to 0.006 Msun but for 1.5 Msun, whose core grew by 0.012 Msun
+  more
+- **It is no proof of η = 0.02.** A deeper third dredge-up would make the white dwarfs lighter: against none at all, one that
+  takes back up to half of what the core grows by costs 0.01 Msun at 2 Msun and 0.03–0.04 at 2.5–3, and one as deep as that of
+  Karakas et al. (2002) 0.05–0.07 at 2.5–3 (read off fig. 3 of Kalirai et al. 2014). Ours, which sets in late, has paid a part
+  of that. The line of Cummings et al. rests on no white dwarf between 1.9 and 2.7 Msun. And star counts speak against so weak a
+  wind at 3 Msun: in clusters of M31 of 0.3–0.6 Gyr, whose giants are of about that mass, models with η = 0.03 have at least
+  twice the giants seen, unless the ages of these clusters are off (Girardi et al. 2020)
+- **Giants of known mass agree better.** For 17 giants of open clusters both the mass and the light are known (Marigo et al.
+  2022, table 5, without two doubtful members). Take the time that a star of the same mass spends on the pulsing branch, and the
+  share of it in which the star is fainter than the giant. For giants met at random this share is spread evenly from 0 to 1,
+  with a mean of 0.5. With η = 0.1 the mean is 0.74, 3.5 standard deviations too high, and for seven of them the share is above
+  0.9: the stars of the model end too faint. With 0.02 the mean is 0.62, 1.7 deviations too high, and two are above 0.9. That is
+  with the parallaxes as measured. With either of the two corrections of their zero point that the paper gives beside it the
+  giants are fainter, and η = 0.1 is off by only 1.7 or 2.3 deviations, 0.02 by no more than 0.5. So the test leans to the weak
+  wind and does not decide
+- **The branch lasts longer**: 0.62, 0.96, 2.5, 1.6, 0.78, 0.19 and 0.19 Myr from the first strong pulse on at 1, 1.5, 2, 2.5,
+  3, 4 and 5 Msun; with η = 0.1 it was 0.19, 0.55, 1.9, 1.1, 0.43, 0.05 and 0.07. Models that match the numbers of giants in the
+  Large Magellanic Cloud have 1.2, 2.1, 1.6, 0.75, 0.22 and 0.15 Myr from 1.5 Msun on when made for the metals of our stars,
+  where their authors expect to revise them (read off fig. 18 of Pastorelli et al. 2020)
+- **The measured winds fit neither η.** By the radio lines of carbon monoxide (CO) in their winds, giants that pulsate in
+  300–400 days lose 2·10⁻⁷ Msun a year, in 500–600 days 4·10⁻⁶ and in 700–800 days 2·10⁻⁵ (McDonald et al. 2018). At these
+  periods the stars of 2–3 Msun of the model lose 2–4·10⁻⁷, 0.8–1.5·10⁻⁶ and 2–3·10⁻⁶ with η = 0.02, and 1–2·10⁻⁶, 3–6·10⁻⁶ and
+  0.7–1.3·10⁻⁵ with 0.1. So the weak wind is right at 300–400 days, two to four times too weak at 500–600 and some ten times at
+  700–800; the strong one is four to eight times too strong at 300–400 days, about right at 500–700 and two to three times too
+  weak at 700–800
+- **Carbon comes up** (the third dredge-up). From about the twentieth strong pulse on, the fifteenth at 4 Msun and the thirtieth
+  at 5, the envelope eats into the core after each pulse. It takes back a growing share of what the core has grown by since the
+  last one: up to 34% at 2 Msun, 38% at 2.5, 50% at 3, 63% at 4 and 75% at 5. With η = 0.1 it never got beyond 18%, as the
+  envelope was gone before. Karakas et al. (2002) found the same at 2 Msun, which dredges up 46% without a wind and nothing with
+  one; from 3 Msun on their wind made no difference. It is not enough for carbon stars, which have more atoms of carbon than of
+  oxygen at their surface: 2 Msun ends with some 0.8 of carbon to one of oxygen, if its first dredge-up has turned a third of
+  the old carbon into nitrogen, which the model does not follow
+- **Hydrogen burns at the foot of the envelope of 5 Msun** (hot bottom burning), at 55–67 MK between the pulses while the
+  envelope shrinks from 3.7 to 3.0 Msun, and makes up to 0.7% of the light of the star. With η = 0.1 the foot got to 18 MK
+- **The wind alone does not end the branch.** The pulses grow stronger with the core. In the bright decades after one of them
+  2.5 Msun had 0.73 Msun of envelope left, and that lost its stability: σ², the square of the frequency of its fundamental mode,
+  fell to −0.2 GM/R³, and the star crept on in steps of a day. The rule of the code did not act, as it counts failed steps and
+  there were few. So the star was taken back by hand to the calm before that pulse and made to throw its envelope off, 0.74
+  Msun. 1.5, 2 and 3 Msun came through such decades with 0.33, 0.61 and 0.98 Msun left and σ² down to −0.12, −0.17 and −0.11; 2
+  and 3 Msun got stuck at the next pulse and threw their last 0.09 and 0.47 Msun off by the rule
+- **Two faults of the numerics showed**, as the heavier stars go through two to four times the pulses then and dredge up far
+  more ([numerics.md](numerics.md)). 3 and 5 Msun got stuck by a fault of the mesh, with 1.6 and 2.7 Msun of envelope left. With
+  it mended in a copy of the code 3 Msun went on and lost its envelope. 4 and 5 Msun got stuck later, with 1.9 and 2.2 Msun
+  left, 5 Msun by a fault of the solver, and threw these off. With both faults mended they go over those pulses as well, 5 Msun
+  until 1.8 Msun are left on a core of 0.951 Msun, where σ² is down to 0.06 GM/R³, close to a real limit. So the masses that 4
+  and 5 Msun leave are the least that they would
 
 ## The reports
 

@@ -341,9 +341,10 @@ envelope off. So:
   last, goes back to the last calm state it kept, one between thermal pulses with no step failed in the 200 before, and throws
   its envelope off from there: evenly within three falls, the last tenth at a rate that falls with what is left, and that rate
   dies with the superwind, between pulsation periods of 100 and 50 days. In the last run 5 Msun stuck sooner, after its
-  thirteenth pulse, at 900 R☉ with 1.64 Msun of envelope. It got rid of 1.76 Msun that way, in 3.2 years and 200 steps, while 14
-  more failed, left the branch burning hydrogen and became a white dwarf. 4 Msun could do the same with 1.03 Msun in 200 steps,
-  but with the helium on the cliff mended (below) it no longer has to
+  thirteenth pulse, at 900 R☉ with 1.64 Msun of envelope, by a fault of the mesh as was found since (below, Cells cut again and
+  again at a step of composition). It got rid of 1.76 Msun that way, in 3.2 years and 200 steps, while 14 more failed, left the
+  branch burning hydrogen and became a white dwarf. 4 Msun could do the same with 1.03 Msun in 200 steps, but with the helium on
+  the cliff mended (below) it no longer has to
 - it may do so if the envelope can leave by its own energy: heat, light and what the ions give as they recombine, against
   gravity. Without its hot bottom, above 10⁶ K, that sum is −4·10⁴⁶ erg for 1 Msun at 300 L☉ on the giant branch and −3 to
   −25·10⁴⁶ for 3–7 Msun early on the asymptotic one, but above zero through the thermal pulses: up to +0.1·10⁴⁶ for 1–1.2 Msun,
@@ -359,6 +360,50 @@ changes, from 0.55 to 0.61 or from 0.32 to 0.62 in cells of 10⁻¹⁰ Msun. The
 below 10⁷ K, then ended above the cliff, and the cells below had to fall down it one by one again: 5 Msun stuck at 120 R☉ and
 6200 K, and at 6700 K once more, where a step of three hours did not converge in 100 rounds. Below 3·10⁶ K it floats through
 steps of up to 0.3 now, and in the last 10⁻³ Msun through any: the same step then took seven rounds.
+
+**Cells cut again and again at a step of composition** (2026-12-26). In a trial with a fifth of the superwind
+([report.md](report.md)) 3 and 5 Msun got stuck in the bright decades after a pulse with 1.6 and 2.7 Msun of envelope left, far
+from any limit: their envelopes were stable (σ² of the fundamental mode 0.3–0.6 GM/R³), and the gas held a fifth of the pressure
+and more. The mesh was at fault. It cuts a cell that weighs more than two shares: the weight tells how much the star changes
+across the cell, and a share is the weight of the whole star over the number of cells asked for
+([architecture.md](architecture.md)). Where the envelope eats into the core its hydrogen lies on matter without any, and this
+jump of X makes the cells beside it weigh thirty shares. `regrid` cut them in four at every time step, down to 10⁻⁹ of the mass
+between them and the nearer end of the floating mesh. That made the jump no less steep, as the parts of a cell have its
+composition. Once convection had moved the jump away, a dozen cells of 10⁻¹²–10⁻⁸ Msun were left in matter all alike, among
+others of 10⁻⁷–10⁻⁵ Msun. When the mesh moves by a thousandth of a common cell, so small a cell holds other matter altogether,
+and Newton did not converge on them, however short the time step. After a failure the cells stay as they are for ten steps, and
+as steps failed more often than that, they stayed for good. A mending, tried on copies of the code and not in it yet:
+- a cell is split only for what a split evens out. Its composition does not count, and a jump of ρ or κ on one of its faces
+  counts for no more than twice the difference on the other
+- cells that weigh less than half a share together merge in whole runs, not only in pairs. A cell of less than a fiftieth of a
+  share joins its neighbor if the two stay under two shares, and so does one of less than 3% of the mass of its neighbor,
+  whatever jump of composition lies beside it. Both do so also while the other cells are left as they are
+- a cell whose matter mixing has changed takes the density that its new matter has at the pressure and temperature of the cell.
+  With the old density its pressure would be wrong, and the mesh is drawn by the pressure
+
+From a state three steps before 5 Msun got stuck, the code as it is fails with every step from 0.04 down to 10⁻⁶ years. Mended,
+it goes on. 3 Msun gets over the pulse that had stopped it, and 12 steps fail there instead of 57. All the checks pass. 5 Msun
+with η = 0.1, too, goes over the pulse that had stopped it with 1.64 Msun of envelope. It comes to a real limit at the next one,
+with 1.0 Msun left: there σ² falls through zero, the gas holds about 1% of the pressure at 3·10⁵ K, and steps fail again and
+again. *Tried*: to have a light cell join a run by the mass of the whole run. Once a run was heavy, everything above it was
+light, and in a test 1.2 Msun of the envelope of 5 Msun went into one cell within two steps. The star jumped from 740 to 580 R☉,
+and all the checks passed. So the mending comes with a check for either fault.
+
+**On the brink of convection** (2026-12-26). With the mesh mended 5 Msun of that trial went over the pulse that had stopped it
+and four more, and got stuck with 2.2 Msun of envelope left, on another fault. After a pulse its envelope eats back three
+quarters of what the core had grown by, and at its foot, at 2–30 MK, some ten cells of half-mixed hydrogen are left whose
+radiative gradient is within a few percent of the adiabatic one. Newton goes round in circles there, however short the step: the
+gradient of the gas bends sharply where a layer begins to convect, and from either side of the bend the correction leads to the
+other. The guard against such cycles halves a correction that comes back to where it was two rounds before, but takes the next
+one whole, and so made a circle of seven rounds out of one of two. If all the corrections that follow are halved as well, from
+the twentieth round on, the star goes over that pulse. This, too, has been tried on copies of the code only. With an early form
+of it 5 Msun went over the next pulse as well and stuck after a third, with 1.8 Msun of envelope and σ² down to 0.06 GM/R³. What
+would help for good is a gradient that bends less sharply, or convection that spreads at a finite speed.
+
+**A layer lost in the rounding** (2026-12-26). The mass of an envelope was taken as M less the mass up to its base. For a layer
+of 10⁻¹³ Msun on a white dwarf that is lost in the rounding and may come out below zero, and the next step, set by how fast the
+envelope goes, was not a number then: the star tried the same step again without end. Met only as a state of an older run was
+carried on. The mending above sums the mass from the surface and ends a star whose step is not a number.
 
 **Helium on the cliff** (2026-12-25). A strong thermal pulse lifts the layers under the envelope as well. The hydrogen shell
 goes out, the edge of the helium cools below 10⁷ K, and for some decades it lies on the cliff itself. The mesh floated above
